@@ -1,0 +1,91 @@
+"""How much the agent may do on its own, and the safety limits around it.
+
+- Trust levels per topic: "auto" (send when the agent is confident), "review"
+  (always ask the owner) or "default" (follow the global mode).
+- Low-confidence answers always wait for the owner.
+- Per-person limit: at most N automatic replies to one person per hour.
+- Circuit breaker: several failed sends in a few minutes switch the global
+  mode to review and tell the owner.
+"""
+import json
+import logging
+import time
+
+import bus
+import db
+from agent import TOPICS, Decision
+
+log = logging.getLogger("fb_agent.autonomy")
+
+RULES = ("default", "auto", "review")
+# Every topic follows the global mode until the owner says otherwise. The agent itself never decides
+# money matters: it sends a holding reply and flags a follow-up (see agent.SYSTEM_PROMPT).
+DEFAULT_TRUST: dict[str, str] = {}
+BREAKER_ERRORS = 3
+BREAKER_WINDOW = 600
+
+
+def settings() -> dict:
+    trust = {**DEFAULT_TRUST, **json.loads(db.get_setting("trust", "{}") or "{}")}
+    return {
+        "trust": {t: trust.get(t, "default") for t in TOPICS},
+        "rate_limit_per_hour": int(db.get_setting("rate_limit_per_hour", "5")),
+        "memory_enabled": db.get_setting("memory_enabled", "true") == "true",
+        "voice_enabled": db.get_setting("voice_enabled", "true") == "true",
+        "digest_enabled": db.get_setting("digest_enabled", "true") == "true",
+        "digest_hour": int(db.get_setting("digest_hour", "21")),
+    }
+
+
+def save(values: dict) -> dict:
+    if "trust" in values:
+        trust = {t: r for t, r in values["trust"].items() if t in TOPICS and r in RULES}
+        db.set_setting("trust", json.dumps(trust))
+    if "rate_limit_per_hour" in values:
+        db.set_setting("rate_limit_per_hour", str(max(0, min(int(values["rate_limit_per_hour"]), 100))))
+    if "digest_hour" in values:
+        db.set_setting("digest_hour", str(max(0, min(int(values["digest_hour"]), 23))))
+    for key in ("memory_enabled", "voice_enabled", "digest_enabled"):
+        if key in values:
+            db.set_setting(key, "true" if values[key] else "false")
+    return settings()
+
+
+def may_send(decision: Decision, mode: str, ev: dict) -> tuple[bool, str | None]:
+    """Whether the agent may carry out a reply/hide itself. Returns (send, note for the owner)."""
+    if mode == "dry_run":
+        return False, None
+    cfg = settings()
+    rule = cfg["trust"].get(decision.topic, "default")
+    send = mode == "auto"
+    note = None
+    if rule == "review" and send:
+        send, note = False, f"Topic '{decision.topic}' is set to always ask you."
+    elif rule == "auto" and decision.confidence == "high":
+        send = True
+    if send and decision.confidence == "low":
+        send, note = False, "The agent was not confident."
+    limit = cfg["rate_limit_per_hour"]
+    if send and limit and ev.get("sender_id"):
+        recent = db.agent_replies_since(ev["platform"], ev["sender_id"], time.time() - 3600)
+        if recent >= limit:
+            send, note = False, f"Already {recent} automatic replies to this person in the last hour."
+    return send, note
+
+
+def check_breaker(current_mode: str) -> bool:
+    """After a failed send: too many failures recently switch auto mode to review. Returns True if tripped."""
+    if current_mode != "auto" or db.errors_since(time.time() - BREAKER_WINDOW) < BREAKER_ERRORS:
+        return False
+    db.set_setting("mode", "review")
+    bus.publish("settings", {"mode": "review", "by": "safety"})
+    log.warning("Circuit breaker: %d failed sends in %d s, switched to review mode", BREAKER_ERRORS, BREAKER_WINDOW)
+    import telegram_bot
+
+    try:
+        if telegram_bot.enabled() and telegram_bot.owner_chat_id() is not None:
+            telegram_bot.send("Several replies failed to send in the last few minutes, so I switched to "
+                              "<b>Review first</b>. Check Settings > Connection health, then send /resume.")
+    except Exception:
+        pass
+    return True

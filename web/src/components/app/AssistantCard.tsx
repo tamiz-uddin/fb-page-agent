@@ -1,0 +1,104 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Brain } from "lucide-react";
+import { toast } from "sonner";
+import { Card, CardHeader } from "@/components/ui/card";
+import { Input, Label } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/misc";
+import { Segmented } from "@/components/ui/segmented";
+import { Select } from "@/components/ui/select";
+import { api, type AssistantSettings, type TrustRule } from "@/lib/api";
+import { keys } from "@/lib/queries";
+
+const RULES: { value: TrustRule; label: string }[] = [
+  { value: "default", label: "Follow mode" },
+  { value: "auto", label: "Send if sure" },
+  { value: "review", label: "Always ask me" },
+];
+const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }));
+
+export function AssistantCard() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: keys.assistant, queryFn: api.assistant });
+  const save = useMutation({
+    mutationFn: (body: Partial<AssistantSettings>) => api.saveAssistant(body),
+    onSuccess: (s) => { qc.setQueryData(keys.assistant, s); toast.success("Saved"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const s = q.data;
+
+  return (
+    <Card>
+      <CardHeader title="Assistant" icon={<Brain />}
+        subtitle="How much the agent may do on its own, what it remembers, and the daily summary." />
+      {!s ? <div className="space-y-3 p-5"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-40 w-full" /></div> : (
+        <div className="grid gap-8 p-5 lg:grid-cols-2">
+          <div>
+            <p className="text-sm font-medium">Trust per topic</p>
+            <p className="mb-3 mt-0.5 text-xs text-ink-3">
+              "Send if sure" replies on its own when the agent is highly confident, even in Review first mode.
+              "Always ask me" waits for you even in Auto-reply. Low-confidence answers always wait.
+            </p>
+            <ul className="divide-y divide-line rounded-xl border border-line">
+              {Object.entries(s.trust).map(([topic, rule]) => (
+                <li key={topic} className="flex items-center justify-between gap-3 px-3 py-1.5">
+                  <span className="text-sm capitalize text-ink-2">{topic}</span>
+                  <Select label={`Trust for ${topic}`} value={rule} options={RULES} className="h-8 w-40 text-xs"
+                    onChange={(v) => save.mutate({ trust: { ...s.trust, [topic]: v } })} />
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="space-y-6">
+            <Row label="Remember people" hint="Keep a summary and facts about each person from direct messages.">
+              <OnOff value={s.memory_enabled} label="Remember people" onChange={(v) => save.mutate({ memory_enabled: v })} />
+            </Row>
+            <Row label="Write in my voice" hint="Use your style profile and past replies (see Training).">
+              <OnOff value={s.voice_enabled} label="Write in my voice" onChange={(v) => save.mutate({ voice_enabled: v })} />
+            </Row>
+            <Row label="Automatic replies per person per hour" hint="Above this, replies wait for you. 0 means no limit.">
+              <form onSubmit={(e) => {
+                e.preventDefault();
+                const n = Number(new FormData(e.currentTarget).get("limit"));
+                if (Number.isInteger(n) && n >= 0 && n <= 100) save.mutate({ rate_limit_per_hour: n });
+              }}>
+                <Label htmlFor="rate-limit" className="sr-only">Automatic replies per person per hour</Label>
+                <Input id="rate-limit" name="limit" type="number" min={0} max={100} defaultValue={s.rate_limit_per_hour}
+                  key={s.rate_limit_per_hour} className="w-20" onBlur={(e) => e.currentTarget.form?.requestSubmit()} />
+              </form>
+            </Row>
+            <Row label="Daily summary on Telegram" hint="What came in, what was handled, and what is waiting (server time).">
+              <div className="flex items-center gap-2">
+                <OnOff value={s.digest_enabled} label="Daily summary" onChange={(v) => save.mutate({ digest_enabled: v })} />
+                <Select label="Summary time" value={String(s.digest_hour)} options={HOURS} className="h-8 w-24 text-xs"
+                  onChange={(v) => save.mutate({ digest_hour: Number(v) })} />
+              </div>
+            </Row>
+            <p className="text-xs text-ink-3">
+              Safety: if several replies fail to send within 10 minutes, the agent switches itself to Review first and tells
+              you on Telegram. Send /pause or /resume to the bot at any time.
+            </p>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function Row({ label, hint, children }: { label: string; hint: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div>
+        <p className="text-sm font-medium">{label}</p>
+        <p className="mt-0.5 text-xs text-ink-3">{hint}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function OnOff({ value, onChange, label }: { value: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <Segmented label={label} value={value ? "on" : "off"} onChange={(v) => onChange(v === "on")}
+      options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
+  );
+}

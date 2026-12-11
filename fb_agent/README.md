@@ -58,6 +58,31 @@ Facebook webhook ─▶ /webhook (signature check, 200 at once)
 - Any Claude error, refusal or unclear case becomes `escalate`.
 - The Page access token is sent in the POST body, never in a URL.
 
+## Dashboard
+
+A real-time web dashboard is served at `/` by the same server:
+
+- **Overview**: events in the last 24 hours, share handled by the agent, response time, and an hourly chart.
+- **Inbox**: escalations, drafts and failed actions. Open one to approve, edit and send a reply, hide a comment, or mark it resolved.
+- **Activity**: searchable history of every message and comment.
+- **Knowledge**: edit `knowledge.md` in the browser.
+- **Playground**: try a message without posting anything.
+- **Settings**: switch between *Auto-reply*, *Review first* and *Dry run*, and check token and webhook health.
+
+New events appear live through a Server-Sent Events stream at `/api/stream`.
+
+Local development:
+
+```bash
+.venv/bin/python auth.py hash          # paste the printed line into .env
+cd ../web && npm install && npm run build
+cd ../fb_agent && .venv/bin/uvicorn app:app --port 8000
+```
+
+For front-end work, run `npm run dev` in `web/`. It proxies `/api` to port 8000. Set `COOKIE_SECURE=false` in `.env` when you sign in over plain `http://`.
+
+To deploy to a VPS with HTTPS, see [DEPLOY.md](../DEPLOY.md).
+
 ## Tests
 
 ```bash

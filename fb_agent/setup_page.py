@@ -15,6 +15,7 @@ REQUIRED_SCOPES = {
 FIELDS = ["messages", "feed"]
 
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # request URLs can carry tokens
 
 info = fb_client.inspect_token(settings.page_access_token)
 print("configured token type:", info.get("type"), "| valid:", info.get("is_valid"))
@@ -23,6 +24,14 @@ print("missing permissions:", sorted(missing) or "none")
 
 fb_client.page_token()
 print("page token: OK (in memory)")
+
+callback, app_fields = fb_client.app_subscription_fields()
+print("app webhook fields before:", app_fields or "nothing")
+if not callback:
+    raise SystemExit("No webhook callback URL yet: set it in Messenger API Settings first.")
+if not set(FIELDS) <= set(app_fields):
+    fb_client.set_app_subscription(callback, sorted(set(app_fields) | set(FIELDS)))
+print("app webhook fields now:", fb_client.app_subscription_fields()[1])
 
 before = fb_client.subscribed_fields()
 print("subscribed before:", before or "nothing")
