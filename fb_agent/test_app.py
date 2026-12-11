@@ -31,7 +31,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import app as app_module  # noqa: E402
 import connectors.facebook as facebook_connector  # noqa: E402
+import fb_client as fb_client_module  # noqa: E402
 import db  # noqa: E402
+import agent  # noqa: E402
+import jobs  # noqa: E402
+import telegram_bot  # noqa: E402
 from agent import Decision  # noqa: E402
 
 
@@ -46,6 +50,18 @@ def client(monkeypatch):
     monkeypatch.setattr(s, "database_path", ":memory:")
     monkeypatch.setattr(s, "database_url", "")
     monkeypatch.setattr(s, "dry_run", False)
+    monkeypatch.setattr(s, "telegram_bot_token", "")  # never the real bot
+
+    def no_network(method, **params):
+        raise AssertionError(f"real Telegram call in a test: {method}")
+
+    monkeypatch.setattr(telegram_bot, "call", no_network)
+
+    def no_llm(*a, **k):
+        raise agent.LLMError("no LLM in tests")
+
+    monkeypatch.setattr(agent, "ask_json", no_llm)
+    monkeypatch.setattr(jobs, "inline", True)
     auth._failures.clear()
     with TestClient(app_module.app) as c:
         db.clear_all()
@@ -305,8 +321,6 @@ def test_two_factor_endpoints_need_login(client):
 
 # ----------------------------------------------------------------------- telegram approvals
 
-import telegram_bot  # noqa: E402
-
 OWNER = 4242
 
 
@@ -448,3 +462,204 @@ def test_telegram_errors_hide_the_token():
     import httpx
 
     assert telegram_bot._safe(httpx.ConnectError("https://api.telegram.org/botSECRET/getMe")) == "ConnectError"
+
+
+# ----------------------------------------------------------------------- personal assistant
+
+import autonomy  # noqa: E402
+import insights  # noqa: E402
+import memory  # noqa: E402
+import studio  # noqa: E402
+import voice  # noqa: E402
+
+
+def _fake_llm(monkeypatch, result):
+    seen = []
+
+    def fake(system, content, schema, **k):
+        seen.append(content)
+        return schema.model_validate(result)
+
+    monkeypatch.setattr(agent, "ask_json", fake)
+    return seen
+
+
+def test_owner_edit_keeps_agent_draft_and_becomes_voice_example(client, monkeypatch, calls):
+    ev = _draft(client, monkeypatch, Decision(action="reply", reply="Hello, we open at 10.", reason="hours"))
+    _login(client)
+    client.post(f"/api/events/{ev['id']}/reply", json={"text": "Assalamualaikum bhai, 10ta theke khola!"})
+    done = db.get_event(ev["id"])
+    assert done["draft"] == "Hello, we open at 10." and done["reply"].startswith("Assalamualaikum")
+    examples = client.get("/api/voice/examples").json()
+    assert examples[0]["draft"] == "Hello, we open at 10."
+    ctx = voice.context_for("apnara kokhon khola thake?", "dm")
+    assert "<example_replies>" in ctx and "Assalamualaikum bhai" in ctx
+
+
+def test_similarity_prefers_the_related_example():
+    pool = [{"text": "delivery charge koto?", "reply": "60 taka"}, {"text": "apnara kokhon khola?", "reply": "10-8"}]
+    assert voice.similar("kokhon khola thaken", pool, k=1)[0]["reply"] == "10-8"
+    assert voice.similar("", pool) == []
+
+
+def test_voice_learn_saves_profile(client, monkeypatch, calls):
+    _login(client)
+    assert client.post("/api/voice/learn").status_code == 400  # nothing to learn from yet
+    db.set_setting("mode", "review")
+    _decision(monkeypatch, Decision(action="reply", reply="x", reason="x"))
+    for i in range(3):
+        _post(client, _msg(mid=f"v{i}", text=f"question {i}"))
+        client.post(f"/api/events/{db.list_events()[0]['id']}/reply", json={"text": f"answer {i} bhai"})
+    _fake_llm(monkeypatch, {"profile": "- Calls people bhai\n- Short replies"})
+    r = client.post("/api/voice/learn").json()
+    assert r["profile"].startswith("- Calls people bhai") and r["examples"] == 3
+    assert "<owner_voice>" in voice.context_for("hi", "dm")
+    client.put("/api/voice", json={"enabled": False})
+    assert voice.context_for("hi", "dm") == ""
+
+
+def test_people_memory_and_forgetting(client, monkeypatch, calls):
+    _decision(monkeypatch, Decision(action="reply", reply="Ji, M size ache", reason="stock"))
+    seen = _fake_llm(monkeypatch, {"summary": "Asks about shirts.", "new_facts": ["Wants the blue shirt in size M"]})
+    _post(client, _msg(mid="p1", text="blue shirt M size ache?"))
+    _login(client)
+    [person] = client.get("/api/people").json()
+    assert person["message_count"] == 1 and person["summary"] == "Asks about shirts."
+    assert "blue shirt M size ache?" in seen[0]
+    detail = client.get(f"/api/people/{person['id']}").json()
+    assert detail["facts"][0]["text"] == "Wants the blue shirt in size M" and len(detail["events"]) == 1
+    # memory goes into the next direct message, never into public comments
+    assert "Wants the blue shirt" in memory.context_for("facebook", "999", "dm")
+    assert memory.context_for("facebook", "999", "comment") == ""
+    r = client.patch(f"/api/people/{person['id']}", json={"tags": ["VIP", "vip", " wholesale "], "notes": "Pays on time"})
+    assert r.json()["tags"] == "vip,wholesale"
+    assert client.get("/api/people", params={"tag": "vip"}).json()[0]["id"] == person["id"]
+    export = client.get(f"/api/people/{person['id']}/export").json()
+    assert export["contact"]["notes"] == "Pays on time" and export["messages"]
+    assert client.delete(f"/api/people/{person['id']}").json() == {"ok": True}
+    assert client.get("/api/people").json() == [] and db.list_events() == []
+
+
+def test_retention_forgets_quiet_people(client):
+    db.touch_contact("facebook", "1", now=1_000)
+    db.touch_contact("facebook", "2")
+    db.purge_older_than(30)
+    assert [c["sender_id"] for c in db.list_contacts()] == ["2"]
+
+
+def test_trust_levels_and_confidence(client, monkeypatch, calls):
+    # auto mode, but complaints always ask the owner (default trust)
+    _decision(monkeypatch, Decision(action="reply", reply="Sorry!", reason="x", topic="complaint", confidence="high"))
+    _post(client, _msg(mid="t1"))
+    ev = db.list_events()[0]
+    assert ev["status"] == db.DRAFT and "always ask you" in ev["reason"] and calls == []
+    # low confidence waits too
+    _decision(monkeypatch, Decision(action="reply", reply="Maybe", reason="x", topic="hours", confidence="low"))
+    _post(client, _msg(mid="t2"))
+    assert db.list_events()[0]["status"] == db.DRAFT
+    # review mode, but a trusted topic with high confidence is sent
+    db.set_setting("mode", "review")
+    _login(client)
+    client.put("/api/assistant", json={"trust": {"hours": "auto"}})
+    _decision(monkeypatch, Decision(action="reply", reply="10-8", reason="x", topic="hours", confidence="high"))
+    _post(client, _msg(mid="t3"))
+    assert db.list_events()[0]["status"] == db.SENT and calls == [("send", "999", "10-8")]
+    assert client.get("/api/assistant").json()["trust"]["complaint"] == "review"
+
+
+def test_hourly_limit_per_person(client, monkeypatch, calls):
+    _login(client)
+    client.put("/api/assistant", json={"rate_limit_per_hour": 2})
+    _decision(monkeypatch, Decision(action="reply", reply="ok", reason="x", topic="greeting", confidence="high"))
+    for i in range(3):
+        _post(client, _msg(mid=f"r{i}"))
+    statuses = [e["status"] for e in reversed(db.list_events())]
+    assert statuses == [db.SENT, db.SENT, db.DRAFT] and len(calls) == 2
+
+
+def test_circuit_breaker_switches_to_review(client, monkeypatch):
+    import httpx
+
+    def boom(*a):
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(facebook_connector, "send_message", boom)
+    _decision(monkeypatch, Decision(action="reply", reply="hi", reason="x", topic="greeting", confidence="high"))
+    for i in range(3):
+        _post(client, _msg(mid=f"b{i}"))
+    assert app_module.current_mode() == "review"
+
+
+def test_insights_and_knowledge_suggestions(client, monkeypatch, calls):
+    _decision(monkeypatch, Decision(action="escalate", reply="", reason="x", topic="delivery"))
+    _post(client, _msg(mid="k1", text="Sylhet e delivery koren?"))
+    _login(client)
+    data = client.get("/api/insights").json()
+    assert data["total"] == 1 and data["by_topic"] == {"delivery": 1} and sum(data["by_hour"]) == 1
+    _fake_llm(monkeypatch, {"gaps": [{"question": "Do you deliver to Sylhet?", "count": 1, "example": "Sylhet e?"}]})
+    r = client.post("/api/knowledge/suggestions").json()
+    assert r["suggestions"][0]["question"] == "Do you deliver to Sylhet?"
+    r = client.post("/api/knowledge/add", json={"question": "Do you deliver to Sylhet?", "answer": "Yes, 2-3 days."})
+    assert "- Q: Do you deliver to Sylhet?\n  A: Yes, 2-3 days." in r.json()["content"]
+    assert client.get("/api/knowledge/suggestions").json()["suggestions"] == []
+    assert "Daily summary" in insights.digest_text()
+
+
+def test_studio_draft_approve_schedule_publish(client, monkeypatch, tg):
+    published = []
+    monkeypatch.setattr(fb_client_module, "publish_post", lambda text, link=None: published.append((text, link)) or "111_9")
+    _pair(client, tg)
+    _fake_llm(monkeypatch, {"drafts": ["Eid offer post", "Second idea", "Third"]})
+    assert client.post("/api/posts/generate", json={"brief": "Eid offer"}).json()["drafts"][0] == "Eid offer post"
+    assert client.post("/api/posts", json={"text": "x", "link": "javascript:alert(1)"}).status_code == 422
+    import time as _t
+
+    later = _t.time() + 3600
+    post = client.post("/api/posts", json={"text": "Eid offer post", "scheduled_at": later}).json()
+    assert post["status"] == db.POST_DRAFT
+    tg.clear()
+    assert client.post(f"/api/posts/{post['id']}/submit").json()["status"] == db.POST_PENDING
+    approval = tg[-1][1]
+    assert approval["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == f"pa:{post['id']}"
+    _press(f"pa:{post['id']}")
+    assert db.get_post(post["id"])["status"] == db.POST_SCHEDULED and published == []
+    # the scheduler publishes once the time has come
+    for due in db.claim_due_posts(later + 1):
+        studio._publish(due)
+    done = db.get_post(post["id"])
+    assert done["status"] == db.POST_PUBLISHED and done["fb_post_id"] == "111_9" and published == [("Eid offer post", None)]
+    assert client.patch(f"/api/posts/{post['id']}", json={"text": "edit"}).status_code == 409
+    # no time set: approving publishes straight away
+    now_post = client.post("/api/posts", json={"text": "Now"}).json()
+    assert client.post(f"/api/posts/{now_post['id']}/approve").json()["status"] == db.POST_PUBLISHED
+
+
+def test_telegram_commands(client, tg):
+    _pair(client, tg)
+    db.set_setting("mode", "auto")
+    telegram_bot.handle_update({"message": {"chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER},
+                                            "text": "/pause"}})
+    assert app_module.current_mode() == "review"
+    telegram_bot.handle_update({"message": {"chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER},
+                                            "text": "/status"}})
+    assert "Review first" in tg[-1][1]["text"]
+    telegram_bot.handle_update({"message": {"chat": {"id": 1, "type": "private"}, "from": {"id": 1},
+                                            "text": "/resume"}})
+    assert app_module.current_mode() == "review"  # strangers cannot
+
+
+def test_new_endpoints_need_login(client):
+    for method, path in (("get", "/api/voice"), ("post", "/api/voice/learn"), ("get", "/api/people"),
+                         ("delete", "/api/people/1"), ("get", "/api/assistant"), ("put", "/api/assistant"),
+                         ("get", "/api/insights"), ("post", "/api/knowledge/add"), ("get", "/api/posts"),
+                         ("post", "/api/posts"), ("post", "/api/posts/1/approve")):
+        assert getattr(client, method)(path).status_code == 401, path
+
+
+def test_people_backfilled_from_earlier_messages(client):
+    db.insert_event(platform="facebook", channel="dm", external_id="old1", sender_id="7", text="a", status=db.SENT)
+    db.insert_event(platform="facebook", channel="dm", external_id="old2", sender_id="7", text="b", status=db.SENT)
+    assert db.backfill_contacts() == 1
+    [c] = db.list_contacts()
+    assert c["sender_id"] == "7" and c["message_count"] == 2
+    assert db.backfill_contacts() == 0  # only once

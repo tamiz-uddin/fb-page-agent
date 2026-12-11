@@ -17,8 +17,13 @@ import auth
 import bus
 import db
 import fb_client
+import autonomy
+import insights
+import memory
 import security
+import studio
 import telegram_bot
+import voice
 from agent import decide
 from config import settings
 
@@ -154,7 +159,8 @@ def get_event(event_id: int, _: str = User) -> dict:
     history = (
         db.list_events(sender_id=ev["sender_id"], platform=ev["platform"], limit=20) if ev["sender_id"] else []
     )
-    return {"event": ev, "history": [h for h in history if h["id"] != event_id]}
+    contact = db.find_contact(ev["platform"], ev["sender_id"]) if ev["sender_id"] else None
+    return {"event": ev, "history": [h for h in history if h["id"] != event_id], "contact": contact}
 
 
 class SendBody(BaseModel):
@@ -322,6 +328,277 @@ def telegram_disconnect(_: str = User) -> dict:
     return telegram_bot.status()
 
 
+# --------------------------------------------------------------------------- voice
+
+
+def _llm_failure(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=502, detail=f"The AI model could not do it: {exc}")
+
+
+@router.get("/voice")
+def get_voice(_: str = User) -> dict:
+    return voice.status()
+
+
+class VoiceBody(BaseModel):
+    enabled: bool | None = None
+    profile: str | None = Field(default=None, max_length=4000)
+
+
+@router.put("/voice")
+def put_voice(body: VoiceBody, _: str = User) -> dict:
+    if body.enabled is not None:
+        db.set_setting("voice_enabled", "true" if body.enabled else "false")
+    if body.profile is not None:
+        db.set_setting("voice_profile", body.profile.strip())
+    return voice.status()
+
+
+@router.post("/voice/learn")
+def learn_voice(_: str = User) -> dict:
+    from agent import LLMError
+
+    try:
+        return voice.learn()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except LLMError as exc:
+        raise _llm_failure(exc)
+
+
+@router.get("/voice/examples")
+def voice_examples(limit: int = Query(default=30, ge=1, le=200), _: str = User) -> list[dict]:
+    return [{k: e[k] for k in ("id", "created_at", "channel", "platform", "text", "reply", "draft", "handled_by")}
+            for e in db.human_replies(limit)]
+
+
+# --------------------------------------------------------------------------- people
+
+
+@router.get("/people")
+def list_people(q: str | None = Query(default=None, max_length=200), tag: str | None = Query(default=None, max_length=50),
+                limit: int = Query(default=100, ge=1, le=500), _: str = User) -> list[dict]:
+    return db.list_contacts(q, tag, limit)
+
+
+def _contact_or_404(contact_id: int) -> dict:
+    c = db.get_contact(contact_id)
+    if not c:
+        raise HTTPException(status_code=404, detail="Person not found")
+    return c
+
+
+@router.get("/people/{contact_id}")
+def get_person(contact_id: int, _: str = User) -> dict:
+    c = _contact_or_404(contact_id)
+    return {"contact": c, "facts": db.list_facts(contact_id),
+            "events": db.list_events(sender_id=c["sender_id"], platform=c["platform"], limit=50)}
+
+
+class PersonBody(BaseModel):
+    name: str | None = Field(default=None, max_length=255)
+    tags: list[str] | None = Field(default=None, max_length=20)
+    notes: str | None = Field(default=None, max_length=4000)
+    summary: str | None = Field(default=None, max_length=1000)
+
+
+@router.patch("/people/{contact_id}")
+def update_person(contact_id: int, body: PersonBody, _: str = User) -> dict:
+    _contact_or_404(contact_id)
+    fields = body.model_dump(exclude_none=True)
+    if "tags" in fields:
+        fields["tags"] = ",".join(sorted({t.strip().lower().replace(",", " ")[:30] for t in fields["tags"] if t.strip()}))
+    return db.update_contact(contact_id, **fields)
+
+
+@router.delete("/people/{contact_id}")
+def forget_person(contact_id: int, _: str = User) -> dict:
+    """Delete everything stored about one person: profile, facts and messages."""
+    if not db.delete_contact(contact_id):
+        raise HTTPException(status_code=404, detail="Person not found")
+    bus.publish("people", {"deleted": contact_id})
+    return {"ok": True}
+
+
+@router.delete("/people/{contact_id}/facts/{fact_id}")
+def forget_fact(contact_id: int, fact_id: int, _: str = User) -> dict:
+    if not db.delete_fact(contact_id, fact_id):
+        raise HTTPException(status_code=404, detail="Fact not found")
+    return {"ok": True}
+
+
+@router.get("/people/{contact_id}/export")
+def export_person(contact_id: int, _: str = User) -> dict:
+    """Everything stored about one person, for an access request."""
+    c = _contact_or_404(contact_id)
+    return {"exported_at": time.time(), "contact": c, "facts": db.list_facts(contact_id, 1000),
+            "messages": db.list_events(sender_id=c["sender_id"], platform=c["platform"], limit=200)}
+
+
+# --------------------------------------------------------------------------- autonomy & insights
+
+
+@router.get("/assistant")
+def get_assistant(_: str = User) -> dict:
+    return autonomy.settings()
+
+
+class AssistantBody(BaseModel):
+    trust: dict[str, Literal["default", "auto", "review"]] | None = None
+    rate_limit_per_hour: int | None = Field(default=None, ge=0, le=100)
+    memory_enabled: bool | None = None
+    voice_enabled: bool | None = None
+    digest_enabled: bool | None = None
+    digest_hour: int | None = Field(default=None, ge=0, le=23)
+
+
+@router.put("/assistant")
+def put_assistant(body: AssistantBody, _: str = User) -> dict:
+    return autonomy.save(body.model_dump(exclude_none=True))
+
+
+@router.get("/insights")
+def get_insights(days: int = Query(default=7, ge=1, le=90), _: str = User) -> dict:
+    return insights.compute(days)
+
+
+@router.get("/knowledge/suggestions")
+def knowledge_suggestions(_: str = User) -> dict:
+    return insights.saved_suggestions()
+
+
+@router.post("/knowledge/suggestions")
+def refresh_knowledge_suggestions(_: str = User) -> dict:
+    from agent import LLMError
+
+    try:
+        insights.suggest_knowledge()
+    except LLMError as exc:
+        raise _llm_failure(exc)
+    return insights.saved_suggestions()
+
+
+class KnowledgeAddBody(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    answer: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/knowledge/add")
+def add_knowledge(body: KnowledgeAddBody, _: str = User) -> dict:
+    content = insights.add_to_knowledge(body.question, body.answer)
+    return {"content": content, "updated_at": Path(settings.knowledge_file).stat().st_mtime}
+
+
+# --------------------------------------------------------------------------- content studio
+
+
+class BriefBody(BaseModel):
+    brief: str = Field(min_length=3, max_length=2000)
+    count: int = Field(default=3, ge=1, le=5)
+
+
+@router.post("/posts/generate")
+def generate_posts(body: BriefBody, _: str = User) -> dict:
+    from agent import LLMError
+
+    try:
+        return {"drafts": studio.generate(body.brief, body.count)}
+    except LLMError as exc:
+        raise _llm_failure(exc)
+
+
+class PostBody(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=5000)
+    link: str | None = Field(default=None, max_length=1000, pattern=r"^(https?://\S+)?$")
+    brief: str | None = Field(default=None, max_length=2000)
+    scheduled_at: float | None = None  # unix seconds; null = publish on approval
+
+
+def _check_schedule(ts: float | None) -> None:
+    if ts is not None and not (time.time() - 60 < ts < time.time() + studio.MAX_AHEAD):
+        raise HTTPException(status_code=400, detail="Pick a time in the next 60 days")
+
+
+@router.get("/posts")
+def list_posts(_: str = User) -> list[dict]:
+    return db.list_posts()
+
+
+@router.post("/posts")
+def create_post(body: PostBody, user: str = User) -> dict:
+    if not body.text:
+        raise HTTPException(status_code=400, detail="Write the post text first")
+    _check_schedule(body.scheduled_at)
+    post = db.create_post(text=body.text.strip(), link=body.link or None, brief=body.brief or "",
+                          scheduled_at=body.scheduled_at, status=db.POST_DRAFT, created_by=user)
+    bus.publish("post", post)
+    return post
+
+
+def _post_or_404(post_id: int) -> dict:
+    post = db.get_post(post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found")
+    return post
+
+
+@router.patch("/posts/{post_id}")
+def update_post(post_id: int, body: PostBody, _: str = User) -> dict:
+    post = _post_or_404(post_id)
+    if post["status"] in (db.POST_PUBLISHED, "publishing"):
+        raise HTTPException(status_code=409, detail="Published posts cannot be edited here")
+    fields = body.model_dump(exclude_unset=True)
+    if "text" in fields and not fields["text"]:
+        raise HTTPException(status_code=400, detail="The post needs text")
+    _check_schedule(fields.get("scheduled_at"))
+    if "link" in fields:
+        fields["link"] = fields["link"] or None
+    if post["status"] == db.POST_SCHEDULED:
+        fields["status"] = db.POST_DRAFT  # changed after approval: approve again
+    updated = db.update_post(post_id, **fields)
+    bus.publish("post", updated)
+    return updated
+
+
+@router.post("/posts/{post_id}/submit")
+def submit_post(post_id: int, _: str = User) -> dict:
+    """Send for approval on Telegram (and in the dashboard)."""
+    post = _post_or_404(post_id)
+    if post["status"] not in (db.POST_DRAFT, db.POST_FAILED):
+        raise HTTPException(status_code=409, detail=f"A {post['status']} post cannot be sent for approval")
+    return studio.submit_for_approval(post_id)
+
+
+@router.post("/posts/{post_id}/approve")
+async def approve_post(post_id: int, _: str = User) -> dict:
+    _post_or_404(post_id)
+    try:
+        return await run_in_threadpool(studio.approve, post_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@router.post("/posts/{post_id}/unschedule")
+def unschedule_post(post_id: int, _: str = User) -> dict:
+    post = _post_or_404(post_id)
+    if post["status"] not in (db.POST_SCHEDULED, db.POST_PENDING):
+        raise HTTPException(status_code=409, detail="Only scheduled or pending posts can be moved back")
+    updated = db.update_post(post_id, status=db.POST_DRAFT)
+    bus.publish("post", updated)
+    return updated
+
+
+@router.delete("/posts/{post_id}")
+def delete_post(post_id: int, _: str = User) -> dict:
+    """Remove a post from the studio. Published posts stay on Facebook."""
+    post = _post_or_404(post_id)
+    if post["status"] == "publishing":
+        raise HTTPException(status_code=409, detail="This post is being published right now")
+    db.delete_post(post_id)
+    bus.publish("post", {"id": post_id, "deleted": True})
+    return {"ok": True}
+
+
 # --------------------------------------------------------------------------- playground & health
 
 
@@ -329,13 +606,15 @@ class PlaygroundBody(BaseModel):
     channel: Literal["dm", "comment"]
     platform: Literal["facebook", "instagram"] = "facebook"
     text: str = Field(min_length=1, max_length=2000)
+    use_voice: bool = True
 
 
 @router.post("/playground")
 async def playground(body: PlaygroundBody, _: str = User) -> dict:
     """Ask the agent what it would do. Nothing is stored or posted."""
     started = time.monotonic()
-    decision = await run_in_threadpool(decide, body.channel, body.text, body.platform)
+    context = await run_in_threadpool(voice.context_for, body.text, body.channel) if body.use_voice else ""
+    decision = await run_in_threadpool(decide, body.channel, body.text, body.platform, context)
     return {**decision.model_dump(), "latency_ms": int((time.monotonic() - started) * 1000)}
 
 
@@ -357,6 +636,8 @@ def _check_health() -> dict:
             # Even a non-expiring token stops reading data after this; re-authorise the app before it.
             "data_access_expires_at": info.get("data_access_expires_at") or None,
             "missing_scopes": sorted(REQUIRED_SCOPES - set(info.get("scopes", []))),
+            # Optional: only the content studio needs it.
+            "can_publish": "pages_manage_posts" in set(info.get("scopes", [])),
         }
     except Exception as exc:
         out["token"] = {"ok": False, "error": str(exc)[:200]}

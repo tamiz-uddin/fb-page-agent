@@ -3,6 +3,7 @@ import { BookOpen, Save, ShieldAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app/EventList";
+import { KnowledgeGaps } from "@/components/app/KnowledgeGaps";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Alert, Kbd, Skeleton } from "@/components/ui/misc";
@@ -69,6 +70,7 @@ export function KnowledgePage() {
         }
       />
       <div className="space-y-4 px-4 lg:px-8">
+        <KnowledgeGaps onAdded={(c) => { if (!dirty) setContent(c); else toast.info("Added. Save or discard your edits to see it."); }} />
         <Card className="overflow-hidden">
           <div className="flex items-center gap-2 border-b border-line bg-panel-2/50 px-5 py-2.5 text-xs text-ink-3">
             <BookOpen className="size-3.5" />

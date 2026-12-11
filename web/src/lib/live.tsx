@@ -83,6 +83,12 @@ export function LiveProvider({ children }: { children: ReactNode }) {
           upsert(ev);
         }
         if (type === "telegram") qc.invalidateQueries({ queryKey: keys.telegram });
+        if (type === "post") qc.invalidateQueries({ queryKey: keys.posts });
+        if (type === "people") qc.invalidateQueries({ queryKey: ["people"] });
+        if (type === "event") {
+          qc.invalidateQueries({ queryKey: ["people"] });
+          qc.invalidateQueries({ queryKey: ["person"] });
+        }
         if (type === "settings" && data?.mode) {
           qc.setQueryData<AppSettings>(keys.settings, (old) => (old ? { ...old, mode: data.mode as Mode } : old));
         }

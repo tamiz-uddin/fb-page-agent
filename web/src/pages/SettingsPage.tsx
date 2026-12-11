@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/app/EventList";
 import { SecurityCard } from "@/components/app/SecurityCard";
 import { TelegramCard } from "@/components/app/TelegramCard";
+import { AssistantCard } from "@/components/app/AssistantCard";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/misc";
@@ -87,6 +88,7 @@ export function SettingsPage() {
           )}
         </Card>
 
+        <AssistantCard />
         <TelegramCard />
         <SecurityCard />
 

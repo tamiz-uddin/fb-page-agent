@@ -25,9 +25,15 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
+import autonomy
 import bus
 import db
+import insights
+import jobs
+import memory
+import studio
 import telegram_bot
+import voice
 from agent import decide
 from config import settings
 import connectors
@@ -71,13 +77,37 @@ async def _purge_loop() -> None:
         await asyncio.sleep(6 * 3600)
 
 
+async def _digest_loop() -> None:
+    """Send the daily summary to Telegram once a day at the chosen hour (server local time)."""
+    import datetime
+
+    while True:
+        try:
+            cfg = autonomy.settings()
+            now = datetime.datetime.now()
+            today = now.date().isoformat()
+            if (cfg["digest_enabled"] and now.hour == cfg["digest_hour"]
+                    and db.get_setting("digest_sent_on") != today and telegram_bot.owner_chat_id() is not None):
+                db.set_setting("digest_sent_on", today)
+                text = await asyncio.to_thread(insights.digest_text)
+                await asyncio.to_thread(telegram_bot.send, text)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("Daily summary failed: %s", type(exc).__name__)
+        await asyncio.sleep(300)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.init()
+    if added := db.backfill_contacts():
+        log.info("People: created %d from earlier messages", added)
     bus.bind_loop(asyncio.get_running_loop())
-    tasks = [asyncio.create_task(_purge_loop())]
+    tasks = [asyncio.create_task(_purge_loop()), asyncio.create_task(studio.publish_loop())]
     if telegram_bot.enabled():
         tasks.append(asyncio.create_task(telegram_bot.poll_forever()))
+        tasks.append(asyncio.create_task(_digest_loop()))
     yield
     for task in tasks:
         task.cancel()
@@ -155,6 +185,8 @@ def handle_incoming(item: Incoming) -> None:
         status=db.THINKING,
     )
     if ev:  # None: a retry of something already stored
+        if item.sender_id:
+            db.touch_contact(item.platform, item.sender_id, item.sender_name)
         _process(ev)
 
 
@@ -178,14 +210,17 @@ def act(ev: dict, action: str, text: str, by: str) -> dict:
     Raises on API errors, leaving the event unchanged.
     """
     perform(ev, action, text)
-    updated = db.update_event(
-        ev["id"],
-        status=db.SENT if action == "reply" else db.HIDDEN,
-        reply=text if action == "reply" else ev["reply"],
-        handled_by=by,
-        error=None,
-    )
+    fields = {"status": db.SENT if action == "reply" else db.HIDDEN, "handled_by": by, "error": None}
+    if action == "reply":
+        fields["reply"] = text
+        # Keep the agent's own suggestion when the owner wrote something else: voice learning uses the pair.
+        if ev.get("action") == "reply" and ev.get("reply") and ev["reply"].strip() != text.strip():
+            fields["draft"] = ev["reply"]
+    updated = db.update_event(ev["id"], **fields)
     bus.publish("event", updated)
+    if action == "reply":
+        memory.schedule_update(updated)
+        jobs.submit(voice.maybe_relearn)
     return updated
 
 
@@ -202,7 +237,8 @@ def graph_error_text(exc: Exception) -> str:
 def _process(ev: dict) -> None:
     bus.publish("event", ev)
     started = time.monotonic()
-    decision = decide(channel=ev["channel"], text=ev["text"], platform=ev["platform"])
+    context = assistant_context(ev)
+    decision = decide(channel=ev["channel"], text=ev["text"], platform=ev["platform"], context=context)
     latency_ms = int((time.monotonic() - started) * 1000)
     mode = current_mode()
 
@@ -210,18 +246,23 @@ def _process(ev: dict) -> None:
         "action": decision.action,
         "reply": decision.reply,
         "reason": decision.reason,
+        "topic": decision.topic,
+        "confidence": decision.confidence,
         "latency_ms": latency_ms,
         "handled_by": "agent",
         "error": None,
     }
+    send, note = autonomy.may_send(decision, mode, ev)
     if decision.action == "ignore":
         fields["status"] = db.IGNORED
     elif decision.action == "escalate":
         fields["status"] = db.ESCALATED
     elif mode == "dry_run":
         fields["status"] = db.DRY_RUN
-    elif mode == "review":
+    elif not send:
         fields["status"] = db.DRAFT
+        if note:
+            fields["reason"] = f"{decision.reason} {note}".strip()
     else:
         try:
             perform(ev, decision.action, decision.reply)
@@ -236,6 +277,21 @@ def _process(ev: dict) -> None:
              fields["status"], latency_ms)
     bus.publish("event", updated)
     telegram_bot.notify(updated)
+    if fields["status"] == db.ERROR:
+        autonomy.check_breaker(mode)
+    memory.schedule_update(updated)
+
+
+def assistant_context(ev: dict) -> str:
+    """Owner's voice and memory of the person, for the decision prompt. Never fails the reply."""
+    parts = []
+    for build in (lambda: voice.context_for(ev["text"] or "", ev["channel"]),
+                  lambda: memory.context_for(ev["platform"], ev.get("sender_id"), ev["channel"])):
+        try:
+            parts.append(build())
+        except Exception as exc:
+            log.error("Building prompt context failed: %s: %s", type(exc).__name__, str(exc)[:200])
+    return "".join(parts)
 
 
 # --------------------------------------------------------------------------- dashboard

@@ -26,6 +26,109 @@ export interface AgentEvent {
   latency_ms: number | null;
   error: string | null;
   handled_by: string | null;
+  draft: string | null;
+  topic: string | null;
+  confidence: "high" | "medium" | "low" | null;
+}
+
+export interface Contact {
+  id: number;
+  platform: Platform;
+  sender_id: string;
+  name: string | null;
+  first_seen: number;
+  last_seen: number;
+  message_count: number;
+  tags: string;
+  notes: string;
+  summary: string;
+  updated_at: number;
+}
+
+export interface Fact {
+  id: number;
+  contact_id: number;
+  text: string;
+  source_event_id: number | null;
+  created_at: number;
+}
+
+export interface VoiceStatus {
+  enabled: boolean;
+  profile: string;
+  learned_at: number | null;
+  learned_from: number;
+  examples: number;
+  edits: number;
+}
+
+export interface VoiceExample {
+  id: number;
+  created_at: number;
+  channel: Channel;
+  platform: Platform;
+  text: string | null;
+  reply: string | null;
+  draft: string | null;
+  handled_by: string | null;
+}
+
+export type TrustRule = "default" | "auto" | "review";
+
+export interface AssistantSettings {
+  trust: Record<string, TrustRule>;
+  rate_limit_per_hour: number;
+  memory_enabled: boolean;
+  voice_enabled: boolean;
+  digest_enabled: boolean;
+  digest_hour: number;
+}
+
+export interface Insights {
+  days: number;
+  total: number;
+  by_status: Partial<Record<Status, number>>;
+  by_topic: Record<string, number>;
+  escalated_topics: Record<string, number>;
+  agent_handled: number;
+  human_handled: number;
+  auto_rate: number | null;
+  median_agent_ms: number | null;
+  median_human_wait_s: number | null;
+  by_hour: number[];
+  by_weekday: Record<string, number>;
+  edited_drafts: number;
+  people: number;
+}
+
+export interface KnowledgeGap {
+  question: string;
+  count: number;
+  example: string;
+}
+
+export type PostStatus = "draft" | "pending" | "scheduled" | "publishing" | "published" | "failed";
+
+export interface Post {
+  id: number;
+  created_at: number;
+  updated_at: number;
+  brief: string;
+  text: string;
+  link: string | null;
+  status: PostStatus;
+  scheduled_at: number | null;
+  published_at: number | null;
+  fb_post_id: string | null;
+  error: string | null;
+  created_by: string | null;
+}
+
+export interface PostInput {
+  text?: string;
+  link?: string;
+  brief?: string;
+  scheduled_at?: number | null;
 }
 
 export interface Stats {
@@ -53,7 +156,7 @@ export interface Health {
   checked_at: number;
   token: {
     ok: boolean; type?: string; expires_at?: number | null; data_access_expires_at?: number | null;
-    missing_scopes?: string[]; error?: string;
+    missing_scopes?: string[]; can_publish?: boolean; error?: string;
   };
   webhook: { ok: boolean; callback_url?: string; app_fields?: string[]; page_fields?: string[]; error?: string };
   llm: { provider: string; model: string };
@@ -63,6 +166,8 @@ export interface Decision {
   action: Action;
   reply: string;
   reason: string;
+  topic: string;
+  confidence: "high" | "medium" | "low";
   latency_ms: number;
 }
 
@@ -129,7 +234,8 @@ export const api = {
     });
     return request<AgentEvent[]>("GET", `/events?${qs}`);
   },
-  event: (id: number) => request<{ event: AgentEvent; history: AgentEvent[] }>("GET", `/events/${id}`),
+  event: (id: number) =>
+    request<{ event: AgentEvent; history: AgentEvent[]; contact: Contact | null }>("GET", `/events/${id}`),
   approve: (id: number) => request<AgentEvent>("POST", `/events/${id}/approve`),
   reply: (id: number, text: string) => request<AgentEvent>("POST", `/events/${id}/reply`, { text }),
   hide: (id: number) => request<AgentEvent>("POST", `/events/${id}/hide`),
@@ -141,8 +247,45 @@ export const api = {
   knowledge: () => request<{ content: string; updated_at: number | null }>("GET", "/knowledge"),
   saveKnowledge: (content: string) =>
     request<{ content: string; updated_at: number }>("PUT", "/knowledge", { content }),
-  playground: (channel: Channel, text: string, platform: Platform = "facebook") =>
-    request<Decision>("POST", "/playground", { channel, text, platform }),
+  playground: (channel: Channel, text: string, platform: Platform = "facebook", useVoice = true) =>
+    request<Decision>("POST", "/playground", { channel, text, platform, use_voice: useVoice }),
+
+  voice: () => request<VoiceStatus>("GET", "/voice"),
+  saveVoice: (body: { enabled?: boolean; profile?: string }) => request<VoiceStatus>("PUT", "/voice", body),
+  learnVoice: () => request<VoiceStatus>("POST", "/voice/learn"),
+  voiceExamples: (limit = 30) => request<VoiceExample[]>("GET", `/voice/examples?limit=${limit}`),
+
+  people: (params: { q?: string; tag?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.tag) qs.set("tag", params.tag);
+    return request<Contact[]>("GET", `/people?${qs}`);
+  },
+  person: (id: number) => request<{ contact: Contact; facts: Fact[]; events: AgentEvent[] }>("GET", `/people/${id}`),
+  updatePerson: (id: number, body: { name?: string; tags?: string[]; notes?: string; summary?: string }) =>
+    request<Contact>("PATCH", `/people/${id}`, body),
+  forgetPerson: (id: number) => request<{ ok: boolean }>("DELETE", `/people/${id}`),
+  forgetFact: (id: number, factId: number) => request<{ ok: boolean }>("DELETE", `/people/${id}/facts/${factId}`),
+  exportPerson: (id: number) => request<unknown>("GET", `/people/${id}/export`),
+
+  assistant: () => request<AssistantSettings>("GET", "/assistant"),
+  saveAssistant: (body: Partial<AssistantSettings>) => request<AssistantSettings>("PUT", "/assistant", body),
+  insights: (days = 7) => request<Insights>("GET", `/insights?days=${days}`),
+  knowledgeSuggestions: () =>
+    request<{ suggestions: KnowledgeGap[]; generated_at: number | null }>("GET", "/knowledge/suggestions"),
+  refreshKnowledgeSuggestions: () =>
+    request<{ suggestions: KnowledgeGap[]; generated_at: number | null }>("POST", "/knowledge/suggestions"),
+  addKnowledge: (question: string, answer: string) =>
+    request<{ content: string; updated_at: number }>("POST", "/knowledge/add", { question, answer }),
+
+  posts: () => request<Post[]>("GET", "/posts"),
+  generatePosts: (brief: string, count = 3) => request<{ drafts: string[] }>("POST", "/posts/generate", { brief, count }),
+  createPost: (body: PostInput) => request<Post>("POST", "/posts", body),
+  updatePost: (id: number, body: PostInput) => request<Post>("PATCH", `/posts/${id}`, body),
+  submitPost: (id: number) => request<Post>("POST", `/posts/${id}/submit`),
+  approvePost: (id: number) => request<Post>("POST", `/posts/${id}/approve`),
+  unschedulePost: (id: number) => request<Post>("POST", `/posts/${id}/unschedule`),
+  deletePost: (id: number) => request<{ ok: boolean }>("DELETE", `/posts/${id}`),
 
   security: () => request<SecurityStatus>("GET", "/security"),
   telegram: () => request<TelegramStatus>("GET", "/telegram"),

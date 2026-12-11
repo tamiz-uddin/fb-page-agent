@@ -55,6 +55,9 @@ events = sa.Table(
     sa.Column("latency_ms", sa.Integer),
     sa.Column("error", sa.Text),
     sa.Column("handled_by", sa.String(100)),                      # agent | <admin username>
+    sa.Column("draft", sa.Text),             # agent's suggestion when a person sent something else
+    sa.Column("topic", sa.String(40)),       # category chosen by the agent
+    sa.Column("confidence", sa.String(10)),  # high | medium | low
     sa.Index("idx_events_created", "created_at"),
     sa.Index("idx_events_status", "status"),
     sa.Index("idx_events_sender", "sender_id"),
@@ -67,6 +70,63 @@ settings_table = sa.Table(
     metadata,
     sa.Column("key", sa.String(100), primary_key=True),
     sa.Column("value", sa.Text, nullable=False),
+)
+
+contacts = sa.Table(
+    "contacts",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("platform", sa.String(20), nullable=False),
+    sa.Column("sender_id", sa.String(64), nullable=False),
+    sa.Column("name", sa.String(255)),
+    sa.Column("first_seen", sa.Double, nullable=False),
+    sa.Column("last_seen", sa.Double, nullable=False),
+    sa.Column("message_count", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("tags", sa.Text, nullable=False, server_default=""),      # comma separated
+    sa.Column("notes", sa.Text, nullable=False, server_default=""),     # written by the owner
+    sa.Column("summary", sa.Text, nullable=False, server_default=""),   # written by the assistant
+    sa.Column("updated_at", sa.Double, nullable=False),
+    sa.UniqueConstraint("platform", "sender_id", name="uq_contacts_sender"),
+    sa.Index("idx_contacts_last_seen", "last_seen"),
+    sqlite_autoincrement=True,
+)
+
+facts = sa.Table(
+    "facts",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("contact_id", sa.Integer, sa.ForeignKey("contacts.id", ondelete="CASCADE"), nullable=False),
+    sa.Column("text", sa.Text, nullable=False),
+    sa.Column("source_event_id", sa.Integer),
+    sa.Column("created_at", sa.Double, nullable=False),
+    sa.Index("idx_facts_contact", "contact_id"),
+    sqlite_autoincrement=True,
+)
+
+# Post statuses
+POST_DRAFT = "draft"          # being written
+POST_PENDING = "pending"      # waiting for the owner's approval
+POST_SCHEDULED = "scheduled"  # approved, published at scheduled_at by the server
+POST_PUBLISHED = "published"
+POST_FAILED = "failed"
+
+posts = sa.Table(
+    "posts",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("created_at", sa.Double, nullable=False),
+    sa.Column("updated_at", sa.Double, nullable=False),
+    sa.Column("brief", sa.Text, nullable=False, server_default=""),
+    sa.Column("text", sa.Text, nullable=False),
+    sa.Column("link", sa.Text),
+    sa.Column("status", sa.String(20), nullable=False),
+    sa.Column("scheduled_at", sa.Double),
+    sa.Column("published_at", sa.Double),
+    sa.Column("fb_post_id", sa.String(128)),
+    sa.Column("error", sa.Text),
+    sa.Column("created_by", sa.String(100)),
+    sa.Index("idx_posts_status", "status"),
+    sqlite_autoincrement=True,
 )
 
 COLUMNS = tuple(c.name for c in events.columns)
@@ -259,11 +319,218 @@ def stats(now: float | None = None) -> dict:
 
 
 def purge_older_than(days: int) -> int:
+    """Delete messages, and people not heard from, older than `days`. Returns messages deleted."""
     if days <= 0:
         return 0
     cutoff = time.time() - days * 86400
     with _tx() as conn:
-        return conn.execute(sa.delete(events).where(events.c.created_at < cutoff)).rowcount
+        removed = conn.execute(sa.delete(events).where(events.c.created_at < cutoff)).rowcount
+        stale = sa.select(contacts.c.id).where(contacts.c.last_seen < cutoff)
+        conn.execute(sa.delete(facts).where(facts.c.contact_id.in_(stale)))
+        conn.execute(sa.delete(contacts).where(contacts.c.last_seen < cutoff))
+        return removed
+
+
+# --------------------------------------------------------------------------- voice
+
+
+def human_replies(limit: int = 500) -> list[dict]:
+    """Replies a person sent (not the agent), newest first: the examples of the owner's voice."""
+    stmt = (
+        sa.select(events)
+        .where(events.c.status == SENT, events.c.reply.is_not(None), events.c.handled_by != "agent",
+               events.c.handled_by.is_not(None))
+        .order_by(events.c.id.desc())
+        .limit(limit)
+    )
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(stmt)]
+
+
+def agent_replies_since(platform: str, sender_id: str, since: float) -> int:
+    with _tx() as conn:
+        return conn.execute(
+            sa.select(sa.func.count()).where(
+                events.c.platform == platform, events.c.sender_id == sender_id, events.c.handled_by == "agent",
+                events.c.status.in_((SENT, HIDDEN)), events.c.updated_at >= since,
+            )
+        ).scalar_one()
+
+
+def errors_since(since: float) -> int:
+    with _tx() as conn:
+        return conn.execute(
+            sa.select(sa.func.count()).where(events.c.status == ERROR, events.c.updated_at >= since)
+        ).scalar_one()
+
+
+def events_since(since: float, statuses: tuple[str, ...] | None = None, limit: int = 2000) -> list[dict]:
+    stmt = sa.select(events).where(events.c.created_at >= since)
+    if statuses:
+        stmt = stmt.where(events.c.status.in_(statuses))
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(stmt.order_by(events.c.id.desc()).limit(limit))]
+
+
+# --------------------------------------------------------------------------- people
+
+
+def touch_contact(platform: str, sender_id: str, name: str | None = None, now: float | None = None) -> dict:
+    """Record one more message from a person, creating them on first contact."""
+    now = now or time.time()
+    key = (contacts.c.platform == platform) & (contacts.c.sender_id == sender_id)
+    with _tx() as conn:
+        found = conn.execute(sa.select(contacts.c.id).where(key)).scalar()
+        if found is None:
+            try:
+                with conn.begin_nested():
+                    conn.execute(sa.insert(contacts).values(
+                        platform=platform, sender_id=sender_id, name=name, first_seen=now, last_seen=now,
+                        message_count=1, updated_at=now))
+                return _row(conn.execute(sa.select(contacts).where(key)).first())
+            except sa.exc.IntegrityError:
+                pass  # created by a concurrent message; fall through to update
+        values = {"last_seen": now, "message_count": contacts.c.message_count + 1, "updated_at": now}
+        if name:
+            values["name"] = name
+        conn.execute(sa.update(contacts).where(key).values(**values))
+        return _row(conn.execute(sa.select(contacts).where(key)).first())
+
+
+def backfill_contacts() -> int:
+    """Create people from stored messages, once, when the contacts table is still empty."""
+    with _tx() as conn:
+        if conn.execute(sa.select(sa.func.count()).select_from(contacts)).scalar_one():
+            return 0
+        rows = conn.execute(
+            sa.select(events.c.platform, events.c.sender_id, sa.func.min(events.c.created_at).label("first"),
+                      sa.func.max(events.c.created_at).label("last"), sa.func.count().label("n"),
+                      sa.func.max(events.c.sender_name).label("name"))
+            .where(events.c.sender_id.is_not(None))
+            .group_by(events.c.platform, events.c.sender_id)
+        ).all()
+        if rows:
+            conn.execute(sa.insert(contacts), [
+                {"platform": r.platform, "sender_id": r.sender_id, "name": r.name, "first_seen": r.first,
+                 "last_seen": r.last, "message_count": r.n, "updated_at": time.time()} for r in rows])
+        return len(rows)
+
+
+def get_contact(contact_id: int) -> dict | None:
+    with _tx() as conn:
+        return _row(conn.execute(sa.select(contacts).where(contacts.c.id == contact_id)).first())
+
+
+def find_contact(platform: str, sender_id: str) -> dict | None:
+    with _tx() as conn:
+        return _row(conn.execute(sa.select(contacts).where(
+            contacts.c.platform == platform, contacts.c.sender_id == sender_id)).first())
+
+
+def list_contacts(q: str | None = None, tag: str | None = None, limit: int = 100) -> list[dict]:
+    stmt = sa.select(contacts)
+    if q:
+        stmt = stmt.where(sa.or_(*(c.icontains(q, autoescape=True)
+                                   for c in (contacts.c.name, contacts.c.summary, contacts.c.notes, contacts.c.tags))))
+    if tag:
+        stmt = stmt.where(("," + contacts.c.tags + ",").icontains("," + tag + ",", autoescape=True))
+    stmt = stmt.order_by(contacts.c.last_seen.desc()).limit(max(1, min(limit, 500)))
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(stmt)]
+
+
+CONTACT_EDITABLE = {"name", "tags", "notes", "summary"}
+
+
+def update_contact(contact_id: int, **fields) -> dict | None:
+    unknown = set(fields) - CONTACT_EDITABLE
+    if unknown:
+        raise ValueError(f"Unknown contact fields: {unknown}")
+    with _tx() as conn:
+        conn.execute(sa.update(contacts).where(contacts.c.id == contact_id).values(updated_at=time.time(), **fields))
+        return _row(conn.execute(sa.select(contacts).where(contacts.c.id == contact_id)).first())
+
+
+def delete_contact(contact_id: int) -> bool:
+    """Forget a person: their profile, facts and every stored message from them."""
+    with _tx() as conn:
+        c = _row(conn.execute(sa.select(contacts).where(contacts.c.id == contact_id)).first())
+        if not c:
+            return False
+        conn.execute(sa.delete(facts).where(facts.c.contact_id == contact_id))
+        conn.execute(sa.delete(events).where(events.c.platform == c["platform"], events.c.sender_id == c["sender_id"]))
+        conn.execute(sa.delete(contacts).where(contacts.c.id == contact_id))
+        return True
+
+
+def add_facts(contact_id: int, texts: list[str], source_event_id: int | None = None) -> None:
+    rows = [{"contact_id": contact_id, "text": t, "source_event_id": source_event_id, "created_at": time.time()}
+            for t in texts if t.strip()]
+    if rows:
+        with _tx() as conn:
+            conn.execute(sa.insert(facts), rows)
+
+
+def list_facts(contact_id: int, limit: int = 50) -> list[dict]:
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(
+            sa.select(facts).where(facts.c.contact_id == contact_id).order_by(facts.c.id.desc()).limit(limit))]
+
+
+def delete_fact(contact_id: int, fact_id: int) -> bool:
+    with _tx() as conn:
+        return conn.execute(sa.delete(facts).where(facts.c.id == fact_id, facts.c.contact_id == contact_id)).rowcount > 0
+
+
+# --------------------------------------------------------------------------- posts
+
+POST_EDITABLE = {"brief", "text", "link", "status", "scheduled_at", "published_at", "fb_post_id", "error"}
+
+
+def create_post(**fields) -> dict:
+    now = time.time()
+    with _tx() as conn:
+        new_id = conn.execute(
+            sa.insert(posts).values(created_at=now, updated_at=now, **fields).returning(posts.c.id)).scalar_one()
+        return _row(conn.execute(sa.select(posts).where(posts.c.id == new_id)).first())
+
+
+def get_post(post_id: int) -> dict | None:
+    with _tx() as conn:
+        return _row(conn.execute(sa.select(posts).where(posts.c.id == post_id)).first())
+
+
+def update_post(post_id: int, **fields) -> dict | None:
+    unknown = set(fields) - POST_EDITABLE
+    if unknown:
+        raise ValueError(f"Unknown post fields: {unknown}")
+    with _tx() as conn:
+        conn.execute(sa.update(posts).where(posts.c.id == post_id).values(updated_at=time.time(), **fields))
+        return _row(conn.execute(sa.select(posts).where(posts.c.id == post_id)).first())
+
+
+def list_posts(status: list[str] | None = None, limit: int = 200) -> list[dict]:
+    stmt = sa.select(posts)
+    if status:
+        stmt = stmt.where(posts.c.status.in_(status))
+    stmt = stmt.order_by(sa.func.coalesce(posts.c.scheduled_at, posts.c.published_at, posts.c.created_at).desc())
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(stmt.limit(max(1, min(limit, 500))))]
+
+
+def claim_due_posts(now: float) -> list[dict]:
+    """Scheduled posts whose time has come, marked as publishing so no other loop takes them."""
+    with _tx() as conn:
+        due = [dict(r._mapping) for r in conn.execute(
+            sa.select(posts).where(posts.c.status == POST_SCHEDULED, posts.c.scheduled_at <= now))]
+        for p in due:
+            conn.execute(sa.update(posts).where(posts.c.id == p["id"]).values(status="publishing", updated_at=now))
+        return due
+
+
+def delete_post(post_id: int) -> bool:
+    with _tx() as conn:
+        return conn.execute(sa.delete(posts).where(posts.c.id == post_id)).rowcount > 0
 
 
 def get_setting(key: str, default: str | None = None) -> str | None:
@@ -283,6 +550,9 @@ def set_setting(key: str, value: str) -> None:
 def clear_all() -> None:
     """Delete every row (tests only)."""
     with _tx() as conn:
+        conn.execute(sa.delete(facts))
+        conn.execute(sa.delete(contacts))
+        conn.execute(sa.delete(posts))
         conn.execute(sa.delete(events))
         conn.execute(sa.delete(settings_table))
 

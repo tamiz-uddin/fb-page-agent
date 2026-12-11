@@ -1,4 +1,4 @@
-import { useSearch } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { Bot, CheckCheck, Clock, EyeOff, Send, Sparkles, TriangleAlert, User } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -129,6 +129,8 @@ function EventBody({ eventId }: { eventId: number }) {
                 </span>
               </Fact>
               <Fact label="Received"><span className="tabular">{new Date(ev.created_at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span></Fact>
+              {ev.topic && <Fact label="Topic"><span className="capitalize">{ev.topic}</span></Fact>}
+              {ev.confidence && <Fact label="Confidence"><span className="capitalize">{ev.confidence}</span></Fact>}
               <div className="col-span-full">
                 <dt className="text-[11px] text-ink-3">Reason</dt>
                 <dd className="mt-0.5 text-ink-2">{ev.reason ?? "—"}</dd>
@@ -136,7 +138,22 @@ function EventBody({ eventId }: { eventId: number }) {
             </dl>
           )}
           {ev.error && <Alert className="mt-3" icon={<TriangleAlert />}><strong>Facebook error:</strong> {ev.error}</Alert>}
+          {ev.draft && (
+            <p className="mt-3 text-xs text-ink-3">Agent's draft before you rewrote it: <span className="line-through">{ev.draft}</span></p>
+          )}
         </section>
+
+        {detail.data?.contact && (detail.data.contact.summary || detail.data.contact.notes || detail.data.contact.tags) && (
+          <section aria-label="About this person" className="rounded-xl border border-line p-4 text-sm">
+            <h3 className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-ink-3">
+              About this person
+              <Link to="/people" search={{}} className="font-medium normal-case tracking-normal text-accent hover:underline">Open in People</Link>
+            </h3>
+            {detail.data.contact.summary && <p className="text-ink-2">{detail.data.contact.summary}</p>}
+            {detail.data.contact.notes && <p className="mt-1.5 text-ink-2"><span className="text-ink-3">Your notes: </span>{detail.data.contact.notes}</p>}
+            {detail.data.contact.tags && <p className="mt-1.5 text-xs text-ink-3">Tags: {detail.data.contact.tags.replaceAll(",", ", ")}</p>}
+          </section>
+        )}
       </div>
 
       {!done && (

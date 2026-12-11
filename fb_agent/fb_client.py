@@ -146,3 +146,11 @@ def reply_to_comment(comment_id: str, text: str) -> dict:
 def hide_comment(comment_id: str) -> dict:
     """Hide (not delete) a comment: reversible from the Page."""
     return _post(comment_id, {"is_hidden": "true"})
+
+
+def publish_post(message: str, link: str | None = None) -> str:
+    """Publish a post on the Page now. Needs pages_manage_posts. Returns the new post id."""
+    data = {"message": message}
+    if link:
+        data["link"] = link
+    return _post(f"{settings.page_id}/feed", data)["id"]

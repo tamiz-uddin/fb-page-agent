@@ -27,6 +27,7 @@ os.environ.update(
     DATABASE_PATH=":memory:",
     DATABASE_URL="",
     RETENTION_DAYS="30",
+    TELEGRAM_BOT_TOKEN="",
     KNOWLEDGE_FILE=os.path.join(_tmp, "knowledge.md"),
     STATIC_DIR=os.path.join(_tmp, "no-dist"),
 )

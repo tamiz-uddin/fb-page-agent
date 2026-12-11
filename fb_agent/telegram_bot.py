@@ -196,6 +196,8 @@ def format_event(ev: dict, footer: str = "") -> str:
         lines += ["", "<b>Suggested:</b> hide this comment"]
     if ev.get("reason") and ev["status"] in NOTIFY_STATUSES:
         lines += ["", f"<i>{_clip(ev['reason'])}</i>"]
+    if ev.get("topic") and ev["status"] in NOTIFY_STATUSES:
+        lines += [f"Topic: {html.escape(ev['topic'])} · confidence: {html.escape(ev.get('confidence') or '?')}"]
     if ev.get("error") and ev["status"] == db.ERROR:
         lines += [f"<i>Error: {_clip(ev['error'])}</i>"]
     if footer:
@@ -257,6 +259,79 @@ def _carry_out(event_id: int, op: str, text: str = "") -> tuple[dict | None, str
     return updated, "Sent." if action == "reply" else "Hidden."
 
 
+def notify_post(post: dict) -> None:
+    """Ask the owner to approve a Page post. Never raises."""
+    if not enabled() or owner_chat_id() is None:
+        return
+    when = (time.strftime("%d %b %H:%M", time.localtime(post["scheduled_at"]))
+            if post.get("scheduled_at") else "as soon as you approve")
+    text = (f"P{post['id']} · Page post for approval\nPublishes: {when}\n\n"
+            f"<blockquote>{_clip(post['text'])}</blockquote>"
+            + (f"\n{html.escape(post['link'])}" if post.get("link") else ""))
+    keyboard = {"inline_keyboard": [[{"text": "Approve", "callback_data": f"pa:{post['id']}"},
+                                     {"text": "Discard", "callback_data": f"pd:{post['id']}"}]]}
+    try:
+        send(text, reply_markup=keyboard)
+    except Exception as exc:
+        log.warning("Telegram post approval for %s failed: %s", post["id"], _safe(exc))
+
+
+def _on_post_callback(op: str, post_id: int, message: dict, answer) -> None:
+    import studio
+
+    post = db.get_post(post_id)
+    if not post:
+        answer("That post no longer exists.", alert=True)
+        return
+    if op == "pd":
+        if post["status"] in (db.POST_PUBLISHED, "publishing"):
+            answer("Already published.", alert=True)
+            return
+        updated, result = db.update_post(post_id, status=db.POST_DRAFT), "Moved back to drafts."
+        bus.publish("post", updated)
+    else:
+        try:
+            updated = studio.approve(post_id)
+        except (LookupError, ValueError) as exc:
+            answer(str(exc), alert=True)
+            return
+        result = {db.POST_SCHEDULED: "Approved and scheduled.", db.POST_PUBLISHED: "Published."}.get(
+            updated["status"], f"Failed: {updated.get('error') or 'unknown error'}")
+    answer(result[:200])
+    if message.get("message_id"):
+        try:
+            call("editMessageText", chat_id=owner_chat_id(), message_id=message["message_id"],
+                 text=f"P{post_id} · {html.escape(result)}\n\n<blockquote>{_clip(updated['text'])}</blockquote>",
+                 parse_mode="HTML", reply_markup={"inline_keyboard": []})
+        except TelegramError as exc:
+            log.info("Could not update Telegram message: %s", exc)
+
+
+def _command(text: str) -> None:
+    from app import current_mode
+
+    command = text.split()[0].split("@")[0].lower()
+    if command == "/pause":
+        db.set_setting("mode", "review")
+        bus.publish("settings", {"mode": "review", "by": _who()})
+        send("Paused: every reply now waits for your approval. Send /resume to let the agent reply again.")
+    elif command == "/resume":
+        db.set_setting("mode", "auto")
+        bus.publish("settings", {"mode": "auto", "by": _who()})
+        send("Resumed: the agent replies on its own again (topics set to ask you still come here).")
+    elif command == "/status":
+        waiting = len(db.list_events(list(db.NEEDS_ATTENTION), limit=200))
+        label = {"auto": "Auto-reply", "review": "Review first", "dry_run": "Dry run"}.get(current_mode(), current_mode())
+        send(f"Mode: <b>{label}</b>\nWaiting for you: {waiting}")
+    elif command in ("/summary", "/digest"):
+        import insights
+
+        send(insights.digest_text())
+    else:
+        send("Commands: /status, /pause, /resume, /summary\n\n"
+             "Reply to a notification with your text to send it as the reply.")
+
+
 def _on_callback(query: dict) -> None:
     def answer(text: str = "", alert: bool = False) -> None:
         call("answerCallbackQuery", callback_query_id=query["id"], text=text[:200], show_alert=alert)
@@ -265,8 +340,11 @@ def _on_callback(query: dict) -> None:
     if not _is_owner(query.get("from", {}).get("id")) or not _is_owner(message.get("chat", {}).get("id")):
         return  # not ours: no answer, no hint that the bot does anything
     op, _, raw_id = (query.get("data") or "").partition(":")
-    if op not in ("a", "e", "s") or not raw_id.isdigit():
+    if op not in ("a", "e", "s", "pa", "pd") or not raw_id.isdigit():
         answer()
+        return
+    if op in ("pa", "pd"):
+        _on_post_callback(op, int(raw_id), message, answer)
         return
     event_id = int(raw_id)
 
@@ -317,7 +395,7 @@ def _on_message(message: dict) -> None:
         updated, result = _carry_out(int(match.group(1)), "reply", text)
         send(html.escape(result) if updated is None else f"#{updated['id']}: {html.escape(result)}")
         return
-    send("Reply to a notification (or to an Edit prompt) with your text to send it.")
+    _command(text if text.startswith("/") else "/help")
 
 
 def handle_update(update: dict) -> None:

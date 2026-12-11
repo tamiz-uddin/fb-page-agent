@@ -7,7 +7,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/input";
 import { Alert, Empty, Kbd } from "@/components/ui/misc";
 import { Segmented } from "@/components/ui/segmented";
-import { api, type Action, type Channel } from "@/lib/api";
+import { api, type Action, type Channel, type Decision } from "@/lib/api";
 import { formatMs } from "@/lib/format";
 import { cn, modKey } from "@/lib/utils";
 
@@ -28,8 +28,17 @@ const ACTION: Record<Action, { label: string; cls: string }> = {
 export function PlaygroundPage() {
   const [channel, setChannel] = useState<Channel>("dm");
   const [text, setText] = useState("");
-  const run = useMutation({ mutationFn: () => api.playground(channel, text.trim()) });
-  const result = run.data;
+  const [compare, setCompare] = useState(false);
+  const run = useMutation({
+    mutationFn: async () => {
+      const t = text.trim();
+      return compare
+        ? Promise.all([api.playground(channel, t, "facebook", true), api.playground(channel, t, "facebook", false)])
+        : [await api.playground(channel, t)];
+    },
+  });
+  const result = run.data?.[0];
+  const plain = run.data?.[1];
   const go = () => text.trim() && !run.isPending && run.mutate();
 
   return (
@@ -58,6 +67,11 @@ export function PlaygroundPage() {
                 ))}
               </div>
             </div>
+            <label className="flex items-center gap-2 text-sm text-ink-2">
+              <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)}
+                className="size-4 accent-[var(--color-accent)]" />
+              Compare with and without your voice
+            </label>
             <div className="flex items-center justify-between border-t border-line pt-4">
               <span className="inline-flex items-center gap-1 text-xs text-ink-3"><Kbd>{modKey}</Kbd><Kbd>Enter</Kbd> to run</span>
               <Button variant="primary" onClick={go} loading={run.isPending} disabled={!text.trim()} icon={<Play />}>Run</Button>
@@ -74,27 +88,36 @@ export function PlaygroundPage() {
               hint="Run a message to see the action, the reason and the reply." />
           )}
           {result && (
-            <div className="space-y-5 p-5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset", ACTION[result.action].cls)}>
-                  {ACTION[result.action].label}
-                </span>
-                <span className="text-sm text-ink-2">{result.reason}</span>
-              </div>
-              {result.reply && (
-                <div>
-                  <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-ink-3">Reply it would send</p>
-                  <div className="flex justify-end">
-                    <div className="max-w-[90%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-accent px-4 py-3 text-sm leading-relaxed text-accent-ink">
-                      {result.reply}
-                    </div>
-                  </div>
-                </div>
-              )}
+            <div className="space-y-6 p-5">
+              <DecisionView d={result} title={plain ? "With your voice" : undefined} />
+              {plain && <DecisionView d={plain} title="Without your voice" muted />}
             </div>
           )}
         </Card>
       </div>
+    </div>
+  );
+}
+
+function DecisionView({ d, title, muted }: { d: Decision; title?: string; muted?: boolean }) {
+  return (
+    <div className="space-y-4">
+      {title && <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">{title}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset", ACTION[d.action].cls)}>
+          {ACTION[d.action].label}
+        </span>
+        <span className="rounded-full bg-panel-2 px-2 py-0.5 text-xs text-ink-2">{d.topic} · {d.confidence} confidence</span>
+        <span className="text-sm text-ink-2">{d.reason}</span>
+      </div>
+      {d.reply && (
+        <div className="flex justify-end">
+          <div className={cn("max-w-[90%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-3 text-sm leading-relaxed",
+            muted ? "bg-panel-2 text-ink" : "bg-accent text-accent-ink")}>
+            {d.reply}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
