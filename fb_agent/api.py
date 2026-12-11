@@ -20,6 +20,7 @@ import fb_client
 import autonomy
 import insights
 import memory
+import profiles
 import security
 import studio
 import telegram_bot
@@ -144,6 +145,27 @@ def list_events(
 ) -> list[dict]:
     statuses = [s for s in (status or "").split(",") if s] or None
     return db.list_events(statuses, channel, platform, q, sender_id, before_id, limit)
+
+
+@router.get("/threads")
+def list_threads(
+    q: str | None = Query(default=None, max_length=200),
+    needs: bool = False,
+    platform: str | None = Query(default=None, max_length=20),
+    limit: int = Query(default=100, ge=1, le=300),
+    _: str = User,
+) -> list[dict]:
+    """Conversations, one per person, newest activity first."""
+    return db.list_threads(q, needs, platform, limit)
+
+
+@router.get("/threads/{platform}/{sender_id}")
+def get_thread(platform: str, sender_id: str, limit: int = Query(default=200, ge=1, le=500), _: str = User) -> dict:
+    items = db.thread_events(platform, sender_id, limit)
+    if not items:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return {"platform": platform, "sender_id": sender_id, "contact": db.find_contact(platform, sender_id),
+            "events": items}
 
 
 def _event_or_404(event_id: int) -> dict:
@@ -409,6 +431,25 @@ def update_person(contact_id: int, body: PersonBody, _: str = User) -> dict:
     if "tags" in fields:
         fields["tags"] = ",".join(sorted({t.strip().lower().replace(",", " ")[:30] for t in fields["tags"] if t.strip()}))
     return db.update_contact(contact_id, **fields)
+
+
+@router.post("/people/{contact_id}/refresh")
+def refresh_person(contact_id: int, _: str = User) -> dict:
+    """Fetch the person's current name from the platform (replaces the saved one)."""
+    updated = profiles.refresh(_contact_or_404(contact_id), overwrite=True)
+    bus.publish("people", {"updated": contact_id})
+    return updated
+
+
+@router.get("/people/{contact_id}/avatar")
+def person_avatar(contact_id: int, _: str = User):
+    from fastapi.responses import Response
+
+    result = profiles.avatar(_contact_or_404(contact_id))
+    if not result:
+        raise HTTPException(status_code=404, detail="No picture")
+    content, ctype = result
+    return Response(content, media_type=ctype, headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.delete("/people/{contact_id}")

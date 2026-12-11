@@ -45,6 +45,16 @@ export interface Contact {
   updated_at: number;
 }
 
+export interface Thread {
+  platform: Platform;
+  sender_id: string;
+  name: string | null;
+  contact_id: number | null;
+  count: number;
+  pending: number;
+  last: AgentEvent;
+}
+
 export interface Fact {
   id: number;
   contact_id: number;
@@ -221,6 +231,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return res.json() as Promise<T>;
 }
 
+/** Profile picture, proxied by the server (Meta's URLs expire and the CSP allows same-origin images only). */
+export const avatarUrl = (contactId: number) => `/api/people/${contactId}/avatar`;
+
 export const api = {
   me: () => request<{ user: string }>("GET", "/me"),
   login: (username: string, password: string, code?: string) =>
@@ -236,6 +249,15 @@ export const api = {
   },
   event: (id: number) =>
     request<{ event: AgentEvent; history: AgentEvent[]; contact: Contact | null }>("GET", `/events/${id}`),
+  threads: (params: { q?: string; needs?: boolean } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.needs) qs.set("needs", "true");
+    return request<Thread[]>("GET", `/threads?${qs}`);
+  },
+  thread: (platform: Platform, senderId: string) =>
+    request<{ platform: Platform; sender_id: string; contact: Contact | null; events: AgentEvent[] }>(
+      "GET", `/threads/${encodeURIComponent(platform)}/${encodeURIComponent(senderId)}`),
   approve: (id: number) => request<AgentEvent>("POST", `/events/${id}/approve`),
   reply: (id: number, text: string) => request<AgentEvent>("POST", `/events/${id}/reply`, { text }),
   hide: (id: number) => request<AgentEvent>("POST", `/events/${id}/hide`),
@@ -264,6 +286,7 @@ export const api = {
   person: (id: number) => request<{ contact: Contact; facts: Fact[]; events: AgentEvent[] }>("GET", `/people/${id}`),
   updatePerson: (id: number, body: { name?: string; tags?: string[]; notes?: string; summary?: string }) =>
     request<Contact>("PATCH", `/people/${id}`, body),
+  refreshPerson: (id: number) => request<Contact>("POST", `/people/${id}/refresh`),
   forgetPerson: (id: number) => request<{ ok: boolean }>("DELETE", `/people/${id}`),
   forgetFact: (id: number, factId: number) => request<{ ok: boolean }>("DELETE", `/people/${id}/facts/${factId}`),
   exportPerson: (id: number) => request<unknown>("GET", `/people/${id}/export`),

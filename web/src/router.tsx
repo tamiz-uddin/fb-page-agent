@@ -16,6 +16,12 @@ const rootRoute = createRootRoute({
   component: AppShell,
 });
 
+/** ?thread=<platform>:<sender id> opens one person's conversation; ?show=all lists everyone. */
+export interface InboxSearch {
+  thread?: string;
+  show?: "all";
+}
+
 export interface ActivitySearch {
   q?: string;
   status?: string;
@@ -25,7 +31,15 @@ export interface ActivitySearch {
 
 const routes = [
   createRoute({ getParentRoute: () => rootRoute, path: "/", component: Overview }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/inbox", component: lazyRouteComponent(() => import("@/pages/Inbox"), "InboxPage") }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/inbox",
+    component: lazyRouteComponent(() => import("@/pages/Inbox"), "InboxPage"),
+    validateSearch: (s: Record<string, unknown>): InboxSearch => ({
+      ...(typeof s.thread === "string" && /^[a-z]+:[\w.-]{1,64}$/.test(s.thread) ? { thread: s.thread } : {}),
+      ...(s.show === "all" ? { show: "all" as const } : {}),
+    }),
+  }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/activity",

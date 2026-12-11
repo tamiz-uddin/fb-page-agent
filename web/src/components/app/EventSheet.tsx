@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { CloseButton, Dialog, DialogDescription, SheetContent } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/input";
 import { Alert, Avatar, Kbd, Skeleton } from "@/components/ui/misc";
-import { api, ApiError, type AgentEvent } from "@/lib/api";
+import { api, ApiError, avatarUrl, type AgentEvent } from "@/lib/api";
 import { formatMs, fullTime, timeAgo, useNow } from "@/lib/format";
 import { useLive } from "@/lib/live";
 import { useEventDetail } from "@/lib/queries";
@@ -15,7 +15,7 @@ import { useOpenEvent } from "@/router";
 import { CHANNEL, ChannelIcon, PLATFORM, senderName, StatusBadge } from "./status";
 
 // Meta only allows standard replies within 24 hours of the person's last message.
-const MESSAGING_WINDOW_S = 24 * 3600;
+export const MESSAGING_WINDOW_S = 24 * 3600;
 
 /** Conversation panel, opened by ?event=<id> on any page. */
 export function EventSheet() {
@@ -88,7 +88,7 @@ function EventBody({ eventId }: { eventId: number }) {
     <>
       <header className="flex items-center gap-3 border-b border-line px-5 py-4">
         <div className="relative">
-          <Avatar name={name} className="size-10 text-sm" />
+          <Avatar name={name} src={detail.data?.contact ? avatarUrl(detail.data.contact.id) : null} className="size-10 text-sm" />
           <ChannelIcon channel={ev.channel} className="absolute -bottom-0.5 -right-0.5 size-4 [&_svg]:size-2.5" />
         </div>
         <div className="min-w-0 flex-1">
@@ -97,6 +97,10 @@ function EventBody({ eventId }: { eventId: number }) {
             {PLATFORM[ev.platform]?.label} {CHANNEL[ev.channel].label.toLowerCase()} · <span title={fullTime(ev.created_at)}>{timeAgo(ev.created_at, now)}</span> · #{ev.id}
           </DialogDescription>
         </div>
+        {ev.sender_id && (
+          <Link to="/inbox" search={{ thread: `${ev.platform}:${ev.sender_id}` }}
+            className="hidden text-xs font-medium text-accent hover:underline sm:inline">Full thread</Link>
+        )}
         <StatusBadge status={ev.status} />
         <CloseButton />
       </header>
@@ -217,7 +221,7 @@ function Exchange({ ev, now, faded }: { ev: AgentEvent; now: number; faded?: boo
   );
 }
 
-function Bubble({ side, tone = "sent", meta, children }: { side: "left" | "right"; tone?: "sent" | "draft"; meta?: string; children: ReactNode }) {
+export function Bubble({ side, tone = "sent", meta, children }: { side: "left" | "right"; tone?: "sent" | "draft"; meta?: string; children: ReactNode }) {
   return (
     <div className={cn("flex flex-col", side === "right" ? "items-end" : "items-start")}>
       <div className={cn(

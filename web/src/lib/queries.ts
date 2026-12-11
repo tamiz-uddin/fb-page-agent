@@ -20,6 +20,8 @@ export const keys = {
   insights: (days: number) => ["insights", days] as const,
   suggestions: ["knowledge", "suggestions"] as const,
   posts: ["posts"] as const,
+  threads: (q: string, needs: boolean) => ["threads", q, needs] as const,
+  thread: (platform: string, senderId: string) => ["thread", platform, senderId] as const,
   events: (f: EventFilter) => ["events", f] as const,
   attention: ["events", "attention"] as const,
   event: (id: number) => ["event", id] as const,

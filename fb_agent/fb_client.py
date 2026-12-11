@@ -154,3 +154,12 @@ def publish_post(message: str, link: str | None = None) -> str:
     if link:
         data["link"] = link
     return _post(f"{settings.page_id}/feed", data)["id"]
+
+
+def user_profile(psid: str) -> dict:
+    """Public profile of someone who messaged the Page: name and a short-lived picture URL.
+
+    Needs the Business Asset User Profile Access feature once the app is live; in development
+    mode it works for people with a role on the app. Returns {} when Meta shares nothing.
+    """
+    return _get(psid, page_token(), {"fields": "first_name,last_name,name,profile_pic"})

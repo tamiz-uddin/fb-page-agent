@@ -32,6 +32,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     window.clearTimeout(invalidateTimer.current);
     invalidateTimer.current = window.setTimeout(() => {
       qc.invalidateQueries({ queryKey: ["events"] });
+      qc.invalidateQueries({ queryKey: ["threads"] });
+      qc.invalidateQueries({ queryKey: ["thread"] });
       qc.invalidateQueries({ queryKey: keys.stats });
     }, 400);
   }, [qc]);

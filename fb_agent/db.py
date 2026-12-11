@@ -86,6 +86,7 @@ contacts = sa.Table(
     sa.Column("notes", sa.Text, nullable=False, server_default=""),     # written by the owner
     sa.Column("summary", sa.Text, nullable=False, server_default=""),   # written by the assistant
     sa.Column("updated_at", sa.Double, nullable=False),
+    sa.Column("profile_checked_at", sa.Double),                          # last public-profile lookup
     sa.UniqueConstraint("platform", "sender_id", name="uq_contacts_sender"),
     sa.Index("idx_contacts_last_seen", "last_seen"),
     sqlite_autoincrement=True,
@@ -259,6 +260,55 @@ def list_events(
     stmt = stmt.order_by(events.c.id.desc()).limit(max(1, min(limit, 200)))
     with _tx() as conn:
         return [dict(r._mapping) for r in conn.execute(stmt)]
+
+
+def list_threads(q: str | None = None, needs_only: bool = False, platform: str | None = None,
+                 limit: int = 100) -> list[dict]:
+    """One row per person (platform + sender): their latest event, message count and how many wait for the owner."""
+    pending = sa.func.sum(sa.case((events.c.status.in_(NEEDS_ATTENTION), 1), else_=0))
+    stmt = (
+        sa.select(events.c.platform, events.c.sender_id, sa.func.max(events.c.id).label("last_id"),
+                  sa.func.count().label("n"), pending.label("pending"))
+        .where(events.c.sender_id.is_not(None))
+        .group_by(events.c.platform, events.c.sender_id)
+    )
+    if platform:
+        stmt = stmt.where(events.c.platform == platform)
+    if q:
+        matching = sa.select(events.c.sender_id).where(sa.or_(*(
+            col.icontains(q, autoescape=True) for col in (events.c.text, events.c.reply, events.c.sender_name))))
+        named = sa.select(contacts.c.sender_id).where(contacts.c.name.icontains(q, autoescape=True))
+        stmt = stmt.where(sa.or_(events.c.sender_id.in_(matching), events.c.sender_id.in_(named)))
+    if needs_only:
+        stmt = stmt.having(pending > 0)
+    stmt = stmt.order_by(sa.func.max(events.c.id).desc()).limit(max(1, min(limit, 300)))
+    with _tx() as conn:
+        groups = conn.execute(stmt).all()
+        if not groups:
+            return []
+        last = {r["id"]: r for r in (dict(x._mapping) for x in conn.execute(
+            sa.select(events).where(events.c.id.in_([g.last_id for g in groups]))))}
+        people = {(c.platform, c.sender_id): dict(c._mapping) for c in conn.execute(
+            sa.select(contacts).where(contacts.c.sender_id.in_([g.sender_id for g in groups])))}
+    out = []
+    for g in groups:
+        contact = people.get((g.platform, g.sender_id))
+        ev = last[g.last_id]
+        out.append({
+            "platform": g.platform, "sender_id": g.sender_id,
+            "name": (contact or {}).get("name") or ev.get("sender_name"),
+            "contact_id": (contact or {}).get("id"),
+            "count": g.n, "pending": int(g.pending or 0), "last": ev,
+        })
+    return out
+
+
+def thread_events(platform: str, sender_id: str, limit: int = 200) -> list[dict]:
+    """A person's events, oldest first (the most recent `limit`)."""
+    stmt = (sa.select(events).where(events.c.platform == platform, events.c.sender_id == sender_id)
+            .order_by(events.c.id.desc()).limit(max(1, min(limit, 500))))
+    with _tx() as conn:
+        return list(reversed([dict(r._mapping) for r in conn.execute(stmt)]))
 
 
 def _hour_bucket(since: float):
@@ -439,7 +489,7 @@ def list_contacts(q: str | None = None, tag: str | None = None, limit: int = 100
         return [dict(r._mapping) for r in conn.execute(stmt)]
 
 
-CONTACT_EDITABLE = {"name", "tags", "notes", "summary"}
+CONTACT_EDITABLE = {"name", "tags", "notes", "summary", "profile_checked_at"}
 
 
 def update_contact(contact_id: int, **fields) -> dict | None:
@@ -461,6 +511,19 @@ def delete_contact(contact_id: int) -> bool:
         conn.execute(sa.delete(events).where(events.c.platform == c["platform"], events.c.sender_id == c["sender_id"]))
         conn.execute(sa.delete(contacts).where(contacts.c.id == contact_id))
         return True
+
+
+def set_sender_name(platform: str, sender_id: str, name: str) -> None:
+    """Show a person's real name on all their stored messages."""
+    with _tx() as conn:
+        conn.execute(sa.update(events).where(events.c.platform == platform, events.c.sender_id == sender_id)
+                     .values(sender_name=name))
+
+
+def contacts_without_profile(limit: int = 200) -> list[dict]:
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(
+            sa.select(contacts).where(contacts.c.profile_checked_at.is_(None)).limit(limit))]
 
 
 def add_facts(contact_id: int, texts: list[str], source_event_id: int | None = None) -> None:

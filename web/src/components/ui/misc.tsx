@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import { initials } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -52,17 +53,22 @@ export function Alert({ tone = "critical", icon, children, className }: {
   );
 }
 
-export function Avatar({ name, className }: { name: string; className?: string }) {
-  // Stable hue from the name so each person keeps their colour.
+export function Avatar({ name, src, className }: { name: string; src?: string | null; className?: string }) {
+  // Stable hue from the name so each person keeps their colour; the photo covers it once loaded.
+  const [failed, setFailed] = useState(false);
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
   return (
     <span
       aria-hidden
-      className={cn("grid size-8 shrink-0 place-items-center rounded-full text-[11px] font-semibold text-white", className)}
+      className={cn("relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-full text-[11px] font-semibold text-white", className)}
       style={{ background: `linear-gradient(135deg, hsl(${h} 55% 50%), hsl(${(h + 40) % 360} 60% 40%))` }}
     >
       {initials(name)}
+      {src && !failed && (
+        <img src={src} alt="" loading="lazy" onError={() => setFailed(true)}
+          className="absolute inset-0 size-full object-cover" />
+      )}
     </span>
   );
 }

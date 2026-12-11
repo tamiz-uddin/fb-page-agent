@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Save, Search, Trash2, Users, X } from "lucide-react";
+import { Download, RefreshCw, Save, Search, Trash2, Users, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Avatar, Empty, Skeleton } from "@/components/ui/misc";
-import { api, type Contact } from "@/lib/api";
+import { api, avatarUrl, type Contact } from "@/lib/api";
 import { shortDate, timeAgo } from "@/lib/format";
 import { keys } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -65,7 +65,7 @@ export function PeoplePage() {
                     <button onClick={() => setSelected(c.id)}
                       className={cn("flex w-full items-start gap-3 border-b border-line px-4 py-3 text-left transition-colors hover:bg-hover",
                         current === c.id && "bg-active")}>
-                      <Avatar name={displayName(c)} />
+                      <Avatar name={displayName(c)} src={avatarUrl(c.id)} />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
                           <span className="truncate text-sm font-medium">{displayName(c)}</span>
@@ -114,6 +114,16 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
     onSuccess: () => { invalidate(); toast.success("Saved"); },
     onError: (e: Error) => toast.error(e.message),
   });
+  const refresh = useMutation({
+    mutationFn: () => api.refreshPerson(id),
+    onSuccess: (c) => {
+      invalidate();
+      qc.invalidateQueries({ queryKey: ["threads"] });
+      setForm((f) => (f ? { ...f, name: c.name ?? "" } : f));
+      toast.success(c.name ? `Updated: ${c.name}` : "Facebook shared no profile for this person");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
   const forgetFact = useMutation({
     mutationFn: (factId: number) => api.forgetFact(id, factId),
     onSuccess: invalidate,
@@ -153,7 +163,7 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
     <div className="min-w-0 space-y-6">
       <Card>
         <div className="flex flex-wrap items-center gap-4 border-b border-line px-5 py-4">
-          <Avatar name={displayName(c)} className="size-11 text-sm" />
+          <Avatar name={displayName(c)} src={avatarUrl(c.id)} className="size-11 text-sm" />
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-base font-semibold">{displayName(c)}</h2>
             <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-ink-3">
@@ -164,6 +174,9 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
             </p>
           </div>
           <div className="flex gap-2">
+            <Button size="sm" icon={<RefreshCw />} loading={refresh.isPending} onClick={() => refresh.mutate()}>
+              Refresh from Facebook
+            </Button>
             <Button size="sm" icon={<Download />} onClick={exportData}>Export</Button>
             <Button size="sm" variant="danger" icon={<Trash2 />} onClick={() => setConfirm(true)}>Forget</Button>
           </div>

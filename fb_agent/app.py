@@ -31,6 +31,7 @@ import db
 import insights
 import jobs
 import memory
+import profiles
 import studio
 import telegram_bot
 import voice
@@ -103,6 +104,7 @@ async def lifespan(_app: FastAPI):
     db.init()
     if added := db.backfill_contacts():
         log.info("People: created %d from earlier messages", added)
+    jobs.submit(profiles.backfill)
     bus.bind_loop(asyncio.get_running_loop())
     tasks = [asyncio.create_task(_purge_loop()), asyncio.create_task(studio.publish_loop())]
     if telegram_bot.enabled():
@@ -187,6 +189,12 @@ def handle_incoming(item: Incoming) -> None:
     if ev:  # None: a retry of something already stored
         if item.sender_id:
             db.touch_contact(item.platform, item.sender_id, item.sender_name)
+            try:  # first message from someone: learn their name before notifying anyone
+                contact = profiles.ensure(item.platform, item.sender_id)
+                if contact and contact.get("name") and not ev.get("sender_name"):
+                    ev = db.get_event(ev["id"]) or ev
+            except Exception as exc:
+                log.info("Profile lookup skipped: %s", type(exc).__name__)
         _process(ev)
 
 

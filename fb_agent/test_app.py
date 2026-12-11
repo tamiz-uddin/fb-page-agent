@@ -61,6 +61,7 @@ def client(monkeypatch):
         raise agent.LLMError("no LLM in tests")
 
     monkeypatch.setattr(agent, "ask_json", no_llm)
+    monkeypatch.setattr(fb_client_module, "user_profile", lambda psid: {})  # no Graph calls in tests
     monkeypatch.setattr(jobs, "inline", True)
     auth._failures.clear()
     with TestClient(app_module.app) as c:
@@ -663,3 +664,61 @@ def test_people_backfilled_from_earlier_messages(client):
     [c] = db.list_contacts()
     assert c["sender_id"] == "7" and c["message_count"] == 2
     assert db.backfill_contacts() == 0  # only once
+
+
+def test_threads_group_messages_per_person(client, monkeypatch, calls):
+    db.set_setting("mode", "review")
+    _decision(monkeypatch, Decision(action="reply", reply="Hi", reason="x"))
+    _post(client, _msg(mid="a1", text="first from 999"))
+    _post(client, _msg(mid="a2", text="second from 999"))
+    _post(client, _msg(mid="b1", text="hello from 555", sender="555"))
+    _login(client)
+    threads = client.get("/api/threads").json()
+    assert [t["sender_id"] for t in threads] == ["555", "999"]
+    t999 = threads[1]
+    assert t999["count"] == 2 and t999["pending"] == 2 and t999["last"]["text"] == "second from 999"
+    # the owner answers the newest one; one still waits
+    client.post(f"/api/events/{t999['last']['id']}/approve")
+    t999 = next(t for t in client.get("/api/threads").json() if t["sender_id"] == "999")
+    assert t999["pending"] == 1
+    assert [t["sender_id"] for t in client.get("/api/threads", params={"q": "hello"}).json()] == ["555"]
+    client.post(f"/api/events/{db.list_events(sender_id='555')[0]['id']}/resolve")
+    assert [t["sender_id"] for t in client.get("/api/threads", params={"needs": True}).json()] == ["999"]
+    thread = client.get("/api/threads/facebook/999").json()
+    assert [e["text"] for e in thread["events"]] == ["first from 999", "second from 999"]
+    assert thread["contact"]["message_count"] == 2
+    assert client.get("/api/threads/facebook/nobody").status_code == 404
+
+
+def test_real_name_from_profile_and_avatar_proxy(client, monkeypatch, calls):
+    import profiles
+
+    monkeypatch.setattr(fb_client_module, "user_profile", lambda psid: {
+        "first_name": "Rahim", "last_name": "Uddin", "name": "Rahim Uddin",
+        "profile_pic": "https://platform-lookaside.fbsbx.com/platform/profilepic/?psid=999"})
+    _decision(monkeypatch, Decision(action="escalate", reply="", reason="x"))
+    _post(client, _msg(mid="n1"))
+    _login(client)
+    [person] = client.get("/api/people").json()
+    assert person["name"] == "Rahim Uddin" and db.list_events()[0]["sender_name"] == "Rahim Uddin"
+    assert client.get("/api/threads").json()[0]["name"] == "Rahim Uddin"
+
+    class FakeResp:
+        status_code = 200
+        headers = {"content-type": "image/jpeg"}
+        content = b"\xff\xd8jpeg"
+        url = "https://scontent.xx.fbcdn.net/v/pic.jpg"
+
+    monkeypatch.setattr(profiles._http, "get", lambda url: FakeResp())
+    profiles._avatars.clear()
+    r = client.get(f"/api/people/{person['id']}/avatar")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content == b"\xff\xd8jpeg"
+    # never fetch from other hosts
+    monkeypatch.setattr(fb_client_module, "user_profile", lambda psid: {"profile_pic": "https://evil.example/x.jpg"})
+    profiles._avatars.clear()
+    assert client.get(f"/api/people/{person['id']}/avatar").status_code == 404
+    # the owner's own name for someone is kept unless they ask to refresh
+    client.patch(f"/api/people/{person['id']}", json={"name": "Rahim bhai"})
+    monkeypatch.setattr(fb_client_module, "user_profile", lambda psid: {"name": "Rahim Uddin"})
+    assert profiles.ensure("facebook", "999")["name"] == "Rahim bhai"
+    assert client.post(f"/api/people/{person['id']}/refresh").json()["name"] == "Rahim Uddin"
