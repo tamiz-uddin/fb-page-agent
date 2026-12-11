@@ -34,6 +34,7 @@ import memory
 import profiles
 import studio
 import telegram_bot
+import training
 import voice
 from agent import decide
 from config import settings
@@ -217,12 +218,15 @@ def act(ev: dict, action: str, text: str, by: str) -> dict:
 
     Raises on API errors, leaving the event unchanged.
     """
+    if ev["status"] == db.FOLLOW_UP and action == "reply":
+        return _follow_up(ev, text, by)
     perform(ev, action, text)
     fields = {"status": db.SENT if action == "reply" else db.HIDDEN, "handled_by": by, "error": None}
     if action == "reply":
         fields["reply"] = text
-        # Keep the agent's own suggestion when the owner wrote something else: voice learning uses the pair.
-        if ev.get("action") == "reply" and ev.get("reply") and ev["reply"].strip() != text.strip():
+        # Keep the agent's unsent suggestion when the owner wrote something else: voice learning uses the pair.
+        if (ev["status"] in (db.DRAFT, db.ERROR, db.DRY_RUN, db.ESCALATED) and ev.get("action") == "reply"
+                and ev.get("reply") and ev["reply"].strip() != text.strip()):
             fields["draft"] = ev["reply"]
     updated = db.update_event(ev["id"], **fields)
     bus.publish("event", updated)
@@ -230,6 +234,21 @@ def act(ev: dict, action: str, text: str, by: str) -> dict:
         memory.schedule_update(updated)
         jobs.submit(voice.maybe_relearn)
     return updated
+
+
+def _follow_up(ev: dict, text: str, by: str) -> dict:
+    """The owner's follow-up after the agent's holding reply: a new outgoing message in the thread."""
+    perform(ev, "reply", text)
+    done = db.update_event(ev["id"], status=db.RESOLVED, handled_by=ev["handled_by"])
+    bus.publish("event", done)
+    out = db.insert_event(
+        platform=ev["platform"], channel=ev["channel"], external_id=f"out:{ev['id']}:{time.time_ns()}",
+        sender_id=ev["sender_id"], sender_name=ev.get("sender_name"), post_id=ev.get("post_id"),
+        text=None, action="reply", reply=text, status=db.SENT, handled_by=by,
+    )
+    bus.publish("event", out)
+    memory.schedule_update({**done, "reply": text, "status": db.SENT})
+    return out
 
 
 def graph_error_text(exc: Exception) -> str:
@@ -246,7 +265,8 @@ def _process(ev: dict) -> None:
     bus.publish("event", ev)
     started = time.monotonic()
     context = assistant_context(ev)
-    decision = decide(channel=ev["channel"], text=ev["text"], platform=ev["platform"], context=context)
+    decision = decide(channel=ev["channel"], text=ev["text"], platform=ev["platform"], context=context,
+                      scope=training.scope())
     latency_ms = int((time.monotonic() - started) * 1000)
     mode = current_mode()
 
@@ -256,6 +276,7 @@ def _process(ev: dict) -> None:
         "reason": decision.reason,
         "topic": decision.topic,
         "confidence": decision.confidence,
+        "emotion": decision.emotion,
         "latency_ms": latency_ms,
         "handled_by": "agent",
         "error": None,
@@ -274,7 +295,10 @@ def _process(ev: dict) -> None:
     else:
         try:
             perform(ev, decision.action, decision.reply)
-            fields["status"] = db.SENT if decision.action == "reply" else db.HIDDEN
+            if decision.action == "hide":
+                fields["status"] = db.HIDDEN
+            else:
+                fields["status"] = db.FOLLOW_UP if decision.follow_up else db.SENT
         except Exception as exc:
             fields["status"] = db.ERROR
             fields["error"] = graph_error_text(exc)
@@ -293,8 +317,10 @@ def _process(ev: dict) -> None:
 def assistant_context(ev: dict) -> str:
     """Owner's voice and memory of the person, for the decision prompt. Never fails the reply."""
     parts = []
-    for build in (lambda: voice.context_for(ev["text"] or "", ev["channel"]),
-                  lambda: memory.context_for(ev["platform"], ev.get("sender_id"), ev["channel"])):
+    for build in (training.context,
+                  lambda: voice.context_for(ev["text"] or "", ev["channel"]),
+                  lambda: memory.context_for(ev["platform"], ev.get("sender_id"), ev["channel"]),
+                  lambda: training.history_for(ev)):
         try:
             parts.append(build())
         except Exception as exc:

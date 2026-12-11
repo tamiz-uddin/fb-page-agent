@@ -3,6 +3,7 @@ import { AudioLines, Save, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app/EventList";
+import { TrainingCard } from "@/components/app/TrainingCard";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/input";
@@ -43,15 +44,17 @@ export function VoicePage() {
   return (
     <div className="pb-12">
       <PageHeader
-        title="Voice"
-        subtitle="The agent learns how you write from the replies you send, so its replies sound like you."
+        title="Training"
+        subtitle="Teach the agent how to talk to people: what it handles, its personality, your rules and your voice."
         right={v && (
-          <Segmented label="Use my voice" value={v.enabled ? "on" : "off"}
+          <Segmented label="Use my voice in replies" value={v.enabled ? "on" : "off"}
             onChange={(x) => save.mutate({ enabled: x === "on" })}
             options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
         )}
       />
       <div className="space-y-6 px-4 lg:px-8">
+        <TrainingCard />
+        <h2 className="pt-2 text-sm font-semibold tracking-tight">Your voice</h2>
         <div className="grid gap-4 sm:grid-cols-3">
           <Stat label="Your replies to learn from" value={v?.examples} />
           <Stat label="Drafts you rewrote" value={v?.edits} />

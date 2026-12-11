@@ -11,15 +11,16 @@ from pydantic import BaseModel, Field
 import db
 from config import settings
 
-HANDLED = (db.SENT, db.HIDDEN, db.IGNORED)
+HANDLED = (db.SENT, db.HIDDEN, db.IGNORED, db.FOLLOW_UP)
 
 
 def compute(days: int = 7, now: float | None = None) -> dict:
     now = now or time.time()
-    evs = db.events_since(now - days * 86400, limit=20000)
+    evs = [e for e in db.events_since(now - days * 86400, limit=20000) if e.get("text") is not None]
     total = len(evs)
     by_status = Counter(e["status"] for e in evs)
     by_topic = Counter(e.get("topic") or "other" for e in evs)
+    by_emotion = Counter(e["emotion"] for e in evs if e.get("emotion"))
     escalated_topics = Counter(e.get("topic") or "other" for e in evs if e["status"] in (db.ESCALATED, db.RESOLVED))
     agent_done = sum(1 for e in evs if e["handled_by"] == "agent" and e["status"] in HANDLED)
     human_done = sum(1 for e in evs if e["handled_by"] not in (None, "agent") and e["status"] in (db.SENT, db.HIDDEN, db.RESOLVED))
@@ -34,6 +35,7 @@ def compute(days: int = 7, now: float | None = None) -> dict:
         "total": total,
         "by_status": dict(by_status),
         "by_topic": dict(by_topic.most_common()),
+        "by_emotion": dict(by_emotion.most_common()),
         "escalated_topics": dict(escalated_topics.most_common(5)),
         "agent_handled": agent_done,
         "human_handled": human_done,

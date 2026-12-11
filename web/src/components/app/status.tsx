@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, Check, CheckCheck, EyeOff, FileEdit, FlaskConical, Loader2, MessageCircle,
+  AlertTriangle, Check, CheckCheck, CornerDownRight, EyeOff, FileEdit, FlaskConical, Loader2, MessageCircle,
   MessageSquareText, MinusCircle, XCircle,
 } from "lucide-react";
 import type { AgentEvent, Channel, Platform, Status } from "@/lib/api";
@@ -15,6 +15,7 @@ export const STATUS: Record<Status, { label: string; icon: typeof Check; cls: st
   dry_run: { label: "Dry run", icon: FlaskConical, cls: "text-ink-2 bg-hover ring-line-strong" },
   error: { label: "Error", icon: XCircle, cls: "text-critical bg-critical/10 ring-critical/30" },
   resolved: { label: "Resolved", icon: CheckCheck, cls: "text-good bg-good/8 ring-good/20" },
+  follow_up: { label: "Follow up", icon: CornerDownRight, cls: "text-warning bg-warning/10 ring-warning/30" },
 };
 
 export const STATUS_OPTIONS = Object.entries(STATUS).map(([value, s]) => ({ value: value as Status, label: s.label }));

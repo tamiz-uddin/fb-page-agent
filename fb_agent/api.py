@@ -24,6 +24,7 @@ import profiles
 import security
 import studio
 import telegram_bot
+import training
 import voice
 from agent import decide
 from config import settings
@@ -204,7 +205,7 @@ async def approve(event_id: int, user: str = User) -> dict:
     ev = _event_or_404(event_id)
     if ev["action"] not in ("reply", "hide"):
         raise HTTPException(status_code=400, detail="The agent proposed nothing to approve")
-    if ev["status"] in (db.SENT, db.HIDDEN):
+    if ev["status"] in (db.SENT, db.HIDDEN, db.FOLLOW_UP):
         raise HTTPException(status_code=409, detail="Already done")
     return await _act(ev, ev["action"], ev["reply"] or "", user)
 
@@ -392,6 +393,22 @@ def learn_voice(_: str = User) -> dict:
 def voice_examples(limit: int = Query(default=30, ge=1, le=200), _: str = User) -> list[dict]:
     return [{k: e[k] for k in ("id", "created_at", "channel", "platform", "text", "reply", "draft", "handled_by")}
             for e in db.human_replies(limit)]
+
+
+@router.get("/training")
+def get_training(_: str = User) -> dict:
+    return training.status()
+
+
+class TrainingBody(BaseModel):
+    scope: Literal["personal", "conversation", "business"] | None = None
+    persona: str | None = Field(default=None, max_length=3000)
+    rules: list[str] | None = Field(default=None, max_length=50)
+
+
+@router.put("/training")
+def put_training(body: TrainingBody, _: str = User) -> dict:
+    return training.save(body.model_dump(exclude_none=True))
 
 
 # --------------------------------------------------------------------------- people
@@ -643,19 +660,28 @@ def delete_post(post_id: int, _: str = User) -> dict:
 # --------------------------------------------------------------------------- playground & health
 
 
+class Turn(BaseModel):
+    role: Literal["customer", "page"]
+    text: str = Field(min_length=1, max_length=2000)
+
+
 class PlaygroundBody(BaseModel):
     channel: Literal["dm", "comment"]
     platform: Literal["facebook", "instagram"] = "facebook"
     text: str = Field(min_length=1, max_length=2000)
-    use_voice: bool = True
+    use_voice: bool = True  # training: persona, rules and voice
+    history: list[Turn] = Field(default_factory=list, max_length=40)
 
 
 @router.post("/playground")
 async def playground(body: PlaygroundBody, _: str = User) -> dict:
-    """Ask the agent what it would do. Nothing is stored or posted."""
+    """Ask the agent what it would do, optionally mid-conversation. Nothing is stored or posted."""
     started = time.monotonic()
-    context = await run_in_threadpool(voice.context_for, body.text, body.channel) if body.use_voice else ""
-    decision = await run_in_threadpool(decide, body.channel, body.text, body.platform, context)
+    context = ""
+    if body.use_voice:
+        context = training.context() + await run_in_threadpool(voice.context_for, body.text, body.channel)
+    context += training.format_history([("them" if t.role == "customer" else "me", t.text) for t in body.history])
+    decision = await run_in_threadpool(decide, body.channel, body.text, body.platform, context, training.scope())
     return {**decision.model_dump(), "latency_ms": int((time.monotonic() - started) * 1000)}
 
 

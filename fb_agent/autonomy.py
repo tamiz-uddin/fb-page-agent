@@ -18,8 +18,9 @@ from agent import TOPICS, Decision
 log = logging.getLogger("fb_agent.autonomy")
 
 RULES = ("default", "auto", "review")
-# Sensible start: money and problems always come to the owner.
-DEFAULT_TRUST = {"complaint": "review", "returns": "review", "payment": "review", "order": "review"}
+# Every topic follows the global mode until the owner says otherwise. The agent itself never decides
+# money matters: it sends a holding reply and flags a follow-up (see agent.SYSTEM_PROMPT).
+DEFAULT_TRUST: dict[str, str] = {}
 BREAKER_ERRORS = 3
 BREAKER_WINDOW = 600
 

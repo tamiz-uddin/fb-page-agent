@@ -549,7 +549,9 @@ def test_retention_forgets_quiet_people(client):
 
 
 def test_trust_levels_and_confidence(client, monkeypatch, calls):
-    # auto mode, but complaints always ask the owner (default trust)
+    # auto mode, but the owner set complaints to always ask
+    _login(client)
+    client.put("/api/assistant", json={"trust": {"complaint": "review"}})
     _decision(monkeypatch, Decision(action="reply", reply="Sorry!", reason="x", topic="complaint", confidence="high"))
     _post(client, _msg(mid="t1"))
     ev = db.list_events()[0]
@@ -560,8 +562,7 @@ def test_trust_levels_and_confidence(client, monkeypatch, calls):
     assert db.list_events()[0]["status"] == db.DRAFT
     # review mode, but a trusted topic with high confidence is sent
     db.set_setting("mode", "review")
-    _login(client)
-    client.put("/api/assistant", json={"trust": {"hours": "auto"}})
+    client.put("/api/assistant", json={"trust": {"complaint": "review", "hours": "auto"}})
     _decision(monkeypatch, Decision(action="reply", reply="10-8", reason="x", topic="hours", confidence="high"))
     _post(client, _msg(mid="t3"))
     assert db.list_events()[0]["status"] == db.SENT and calls == [("send", "999", "10-8")]
@@ -722,3 +723,77 @@ def test_real_name_from_profile_and_avatar_proxy(client, monkeypatch, calls):
     monkeypatch.setattr(fb_client_module, "user_profile", lambda psid: {"name": "Rahim Uddin"})
     assert profiles.ensure("facebook", "999")["name"] == "Rahim bhai"
     assert client.post(f"/api/people/{person['id']}/refresh").json()["name"] == "Rahim Uddin"
+
+
+def test_holding_reply_then_owner_follow_up(client, monkeypatch, calls, tg):
+    _pair(client, tg)
+    _decision(monkeypatch, Decision(action="reply", reply="Ami check kore janacchi!", reason="no stock info",
+                                    topic="availability", confidence="high", emotion="curious", follow_up=True))
+    _post(client, _msg(mid="f1", text="Blue ta ki stock e ache?"))
+    ev = db.list_events()[0]
+    assert ev["status"] == db.FOLLOW_UP and ev["emotion"] == "curious"
+    assert calls == [("send", "999", "Ami check kore janacchi!")]
+    note = next(p for m, p in tg if m == "sendMessage" and p["text"].startswith(f"#{ev['id']}"))
+    assert "please follow up" in note["text"] and "Agent's reply (sent)" in note["text"]
+    _login(client)
+    assert client.post(f"/api/events/{ev['id']}/approve").status_code == 409  # never re-sends the holding reply
+    assert [t["pending"] for t in client.get("/api/threads").json()] == [1]
+    r = client.post(f"/api/events/{ev['id']}/reply", json={"text": "Ji ache, 2ta!"})
+    out = r.json()
+    assert out["text"] is None and out["reply"] == "Ji ache, 2ta!" and out["status"] == db.SENT
+    assert db.get_event(ev["id"])["status"] == db.RESOLVED and db.get_event(ev["id"])["reply"] == "Ami check kore janacchi!"
+    assert calls[-1] == ("send", "999", "Ji ache, 2ta!")
+    thread = client.get("/api/threads/facebook/999").json()["events"]
+    assert [e["reply"] for e in thread] == ["Ami check kore janacchi!", "Ji ache, 2ta!"]
+    assert client.get("/api/threads", params={"needs": True}).json() == []
+    assert client.get("/api/stats").json()["total_24h"] == 1  # the outgoing message is not counted as incoming
+    assert client.get("/api/insights").json()["by_emotion"] == {"curious": 1}
+
+
+def test_conversation_history_and_training_reach_the_prompt(client, monkeypatch, calls):
+    seen = []
+
+    def fake_decide(*a, **k):
+        seen.append(k)
+        return Decision(action="reply", reply="Bhalo achi, apni?", reason="small talk", topic="greeting")
+
+    monkeypatch.setattr(app_module, "decide", fake_decide)
+    _login(client)
+    client.put("/api/training", json={"scope": "conversation", "persona": "Warm older brother", "rules": ["Never promise discounts", " "]})
+    assert client.get("/api/training").json() == {"scope": "conversation", "persona": "Warm older brother",
+                                                   "rules": ["Never promise discounts"]}
+    _post(client, _msg(mid="h1", text="Assalamualaikum"))
+    _post(client, _msg(mid="h2", text="kemon achen?"))
+    ctx = seen[-1]["context"]
+    assert "<persona>\nWarm older brother" in ctx and "- Never promise discounts" in ctx
+    assert "Customer: Assalamualaikum\nPage: Bhalo achi, apni?" in ctx and "kemon achen" not in ctx.split("<conversation_so_far>")[1]
+    assert seen[-1]["scope"] == "conversation"
+    client.put("/api/training", json={"scope": "business"})
+    _post(client, _msg(mid="h3", text="price?"))
+    assert seen[-1]["scope"] == "business"
+    client.put("/api/training", json={"scope": "personal"})
+    _post(client, _msg(mid="h4", text="ki korish?"))
+    assert seen[-1]["scope"] == "personal"
+    assert "Them: Assalamualaikum\nMe: Bhalo achi, apni?" in seen[-1]["context"]
+
+
+def test_playground_conversation(client, monkeypatch):
+    seen = []
+    monkeypatch.setattr("api.decide", lambda *a: seen.append(a) or Decision(
+        action="reply", reply="Congratulations!", reason="x", emotion="excited"))
+    _login(client)
+    r = client.post("/api/playground", json={"channel": "dm", "text": "I got the job!",
+                                             "history": [{"role": "customer", "text": "hi"}, {"role": "page", "text": "Hello!"}]})
+    assert r.json()["emotion"] == "excited" and "Customer: hi\nPage: Hello!" in seen[0][3]
+
+
+def test_prompt_keeps_honesty_and_scope():
+    import agent as agent_module
+
+    full = agent_module.system_prompt("", "conversation")
+    assert "Never claim to be human" in full and "Emotions first" in full and "{" not in full.split("<page_information>")[0][-5:]
+    assert "business questions only" in agent_module.system_prompt("", "business")
+    personal = agent_module.system_prompt("<persona>\nx\n</persona>", "personal")
+    assert "AS the owner" in personal and "never deny being an AI" in personal and "How can I help you" in personal
+    assert "Never commit the owner" in personal and "<about_the_owner>" in personal and "Emotions first" not in personal
+    assert '"Me" lines are the owner' in personal and "{" not in personal.split("<about_the_owner>")[0][-5:]

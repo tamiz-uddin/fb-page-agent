@@ -46,6 +46,11 @@ export function InsightsPage() {
         </div>
 
         <Card>
+          <CardHeader title="How people feel" subtitle="Main emotion in each message, as read by the agent" />
+          <div className="p-5">{d ? <Bars data={d.by_emotion} empty="No messages in this period." /> : <Skeleton className="h-32" />}</div>
+        </Card>
+
+        <Card>
           <CardHeader title="Busiest hours" subtitle="Messages and comments by hour of day (server time)" />
           <div className="p-5">{d ? <Hours data={d} /> : <Skeleton className="h-40" />}</div>
         </Card>

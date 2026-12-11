@@ -4,7 +4,7 @@ export type Channel = "dm" | "comment";
 export type Platform = "facebook" | "instagram";
 export type Status =
   | "thinking" | "sent" | "hidden" | "ignored" | "escalated"
-  | "draft" | "dry_run" | "error" | "resolved";
+  | "draft" | "dry_run" | "error" | "resolved" | "follow_up";
 export type Action = "reply" | "hide" | "escalate" | "ignore";
 export type Mode = "auto" | "review" | "dry_run";
 
@@ -29,6 +29,18 @@ export interface AgentEvent {
   draft: string | null;
   topic: string | null;
   confidence: "high" | "medium" | "low" | null;
+  emotion: string | null;
+}
+
+export interface Training {
+  scope: "personal" | "conversation" | "business";
+  persona: string;
+  rules: string[];
+}
+
+export interface Turn {
+  role: "customer" | "page";
+  text: string;
 }
 
 export interface Contact {
@@ -99,6 +111,7 @@ export interface Insights {
   total: number;
   by_status: Partial<Record<Status, number>>;
   by_topic: Record<string, number>;
+  by_emotion: Record<string, number>;
   escalated_topics: Record<string, number>;
   agent_handled: number;
   human_handled: number;
@@ -178,6 +191,8 @@ export interface Decision {
   reason: string;
   topic: string;
   confidence: "high" | "medium" | "low";
+  emotion: string;
+  follow_up: boolean;
   latency_ms: number;
 }
 
@@ -269,8 +284,12 @@ export const api = {
   knowledge: () => request<{ content: string; updated_at: number | null }>("GET", "/knowledge"),
   saveKnowledge: (content: string) =>
     request<{ content: string; updated_at: number }>("PUT", "/knowledge", { content }),
-  playground: (channel: Channel, text: string, platform: Platform = "facebook", useVoice = true) =>
-    request<Decision>("POST", "/playground", { channel, text, platform, use_voice: useVoice }),
+  playground: (channel: Channel, text: string, opts: { useTraining?: boolean; history?: Turn[] } = {}) =>
+    request<Decision>("POST", "/playground", {
+      channel, text, platform: "facebook", use_voice: opts.useTraining ?? true, history: opts.history ?? [],
+    }),
+  training: () => request<Training>("GET", "/training"),
+  saveTraining: (body: Partial<Training>) => request<Training>("PUT", "/training", body),
 
   voice: () => request<VoiceStatus>("GET", "/voice"),
   saveVoice: (body: { enabled?: boolean; profile?: string }) => request<VoiceStatus>("PUT", "/voice", body),

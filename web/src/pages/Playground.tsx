@@ -1,97 +1,158 @@
+// Practise with the agent as if you were a customer: a back-and-forth chat
+// that is never stored or posted. Each agent turn shows how it read the
+// message (action, mood, topic, confidence, whether it would flag you).
 import { useMutation } from "@tanstack/react-query";
-import { FlaskConical, MessageCircle, MessageSquareText, Play, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { FlaskConical, MessageCircle, MessageSquareText, RotateCcw, Send, Sparkles } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Bubble } from "@/components/app/EventSheet";
 import { PageHeader } from "@/components/app/EventList";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/input";
 import { Alert, Empty, Kbd } from "@/components/ui/misc";
 import { Segmented } from "@/components/ui/segmented";
-import { api, type Action, type Channel, type Decision } from "@/lib/api";
+import { api, type Action, type Channel, type Decision, type Turn } from "@/lib/api";
 import { formatMs } from "@/lib/format";
 import { cn, modKey } from "@/lib/utils";
 
 const SAMPLES = [
-  "Apnader shop kokhon khola thake?",
+  "Assalamualaikum bhai, kemon achen?",
   "Delivery charge koto Dhaka te?",
-  "Amar order ta ekhono ashe nai, refund chai",
+  "3 din hoye gelo order ashe nai, khub e birokto lagche",
+  "Ajke amar birthday 🎉",
+  "Are you a real person or a bot?",
   "Earn $500 daily click here bit.ly/xyz",
 ];
 
 const ACTION: Record<Action, { label: string; cls: string }> = {
   reply: { label: "Reply", cls: "bg-good/12 text-good ring-good/25" },
   hide: { label: "Hide", cls: "bg-critical/12 text-critical ring-critical/25" },
-  escalate: { label: "Escalate to you", cls: "bg-warning/12 text-warning ring-warning/25" },
+  escalate: { label: "Hand to you", cls: "bg-warning/12 text-warning ring-warning/25" },
   ignore: { label: "Ignore", cls: "bg-active text-ink-2 ring-line-strong" },
 };
 
+interface Entry {
+  customer: string;
+  decision?: Decision;
+  error?: string;
+}
+
 export function PlaygroundPage() {
   const [channel, setChannel] = useState<Channel>("dm");
+  const [useTraining, setUseTraining] = useState(true);
+  const [entries, setEntries] = useState<Entry[]>([]);
   const [text, setText] = useState("");
-  const [compare, setCompare] = useState(false);
+  const bottom = useRef<HTMLDivElement>(null);
+
   const run = useMutation({
-    mutationFn: async () => {
-      const t = text.trim();
-      return compare
-        ? Promise.all([api.playground(channel, t, "facebook", true), api.playground(channel, t, "facebook", false)])
-        : [await api.playground(channel, t)];
-    },
+    mutationFn: ({ message, history }: { message: string; history: Turn[] }) =>
+      api.playground(channel, message, { useTraining, history }),
+    onSuccess: (decision) => setEntries((es) => es.map((e, i) => (i === es.length - 1 ? { ...e, decision } : e))),
+    onError: (err: Error) => setEntries((es) => es.map((e, i) => (i === es.length - 1 ? { ...e, error: err.message } : e))),
   });
-  const result = run.data?.[0];
-  const plain = run.data?.[1];
-  const go = () => text.trim() && !run.isPending && run.mutate();
+
+  useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [entries]);
+
+  const send = (message = text) => {
+    const m = message.trim();
+    if (!m || run.isPending) return;
+    // Earlier turns become the conversation so far; only replies the agent would actually send count.
+    const history: Turn[] = channel === "dm" ? entries.flatMap((e) => [
+      { role: "customer" as const, text: e.customer },
+      ...(e.decision?.action === "reply" && e.decision.reply ? [{ role: "page" as const, text: e.decision.reply }] : []),
+    ]) : [];
+    setEntries((es) => [...es, { customer: m }]);
+    setText("");
+    run.mutate({ message: m, history });
+  };
+  const last = [...entries].reverse().find((e) => e.decision)?.decision;
 
   return (
     <div className="pb-12">
-      <PageHeader title="Playground" subtitle="Try a message and see what the agent would do. Nothing is posted to Facebook or saved." />
-      <div className="grid gap-6 px-4 lg:grid-cols-2 lg:px-8">
-        <Card>
-          <CardHeader title="Test message" icon={<FlaskConical />} />
-          <div className="space-y-4 p-5">
-            <Segmented label="Channel" value={channel} onChange={setChannel} className="w-full"
-              options={[
-                { value: "dm", label: <><MessageCircle className="size-4" />Direct message</> },
-                { value: "comment", label: <><MessageSquareText className="size-4" />Comment</> },
-              ]} />
-            <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} maxLength={2000}
-              onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") go(); }}
-              placeholder="Type what someone might write…" aria-label="Test message" />
-            <div>
-              <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-ink-3">Try an example</p>
-              <div className="flex flex-wrap gap-2">
-                {SAMPLES.map((s) => (
-                  <button key={s} onClick={() => setText(s)}
-                    className="rounded-full border border-line bg-panel-2/50 px-3 py-1 text-xs text-ink-2 transition-colors hover:border-line-strong hover:text-ink">
-                    {s.length > 34 ? s.slice(0, 32) + "…" : s}
-                  </button>
+      <PageHeader title="Playground" subtitle="Chat with the agent as a customer or friend would. Nothing is posted to Facebook or saved." />
+      <div className="grid gap-6 px-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] lg:px-8">
+        <Card className="flex h-[calc(100dvh-12rem)] min-h-[28rem] flex-col overflow-hidden">
+          <CardHeader title="Conversation" icon={<FlaskConical />}
+            right={
+              <div className="flex items-center gap-2">
+                <Segmented label="Channel" value={channel} onChange={(c) => { setChannel(c); setEntries([]); }}
+                  options={[
+                    { value: "dm", label: <><MessageCircle className="size-4" />Message</> },
+                    { value: "comment", label: <><MessageSquareText className="size-4" />Comment</> },
+                  ]} />
+                <Button size="sm" variant="ghost" icon={<RotateCcw />} disabled={!entries.length}
+                  onClick={() => setEntries([])}>New chat</Button>
+              </div>
+            } />
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            {!entries.length && (
+              <Empty icon={<Sparkles />} title="Start a conversation"
+                hint={channel === "dm" ? "Write as the other person. Keep going to see how it follows the conversation." : "Each comment is answered on its own, as on a post."}
+                action={
+                  <div className="flex max-w-lg flex-wrap justify-center gap-2">
+                    {SAMPLES.map((s) => (
+                      <button key={s} onClick={() => send(s)}
+                        className="rounded-full border border-line bg-panel-2/50 px-3 py-1 text-xs text-ink-2 transition-colors hover:border-line-strong hover:text-ink">
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                } />
+            )}
+            {entries.map((e, i) => (
+              <div key={i} className="space-y-2">
+                <Bubble side="left" meta={e.decision?.emotion && e.decision.emotion !== "neutral" ? e.decision.emotion : undefined}>{e.customer}</Bubble>
+                {e.error && <Alert>{e.error}</Alert>}
+                {!e.decision && !e.error && <p className="text-right text-xs text-ink-3"><Sparkles className="mr-1 inline size-3 animate-pulse text-accent" />Thinking…</p>}
+                {e.decision && (e.decision.action === "reply" && e.decision.reply ? (
+                  <Bubble side="right" meta={`${e.decision.follow_up ? "Would flag you to follow up · " : ""}${formatMs(e.decision.latency_ms)}`}>
+                    {e.decision.reply}
+                  </Bubble>
+                ) : (
+                  <p className="text-right text-xs text-ink-3">
+                    <span className={cn("mr-2 rounded-full px-2 py-0.5 font-semibold ring-1 ring-inset", ACTION[e.decision.action].cls)}>
+                      {ACTION[e.decision.action].label}
+                    </span>
+                    {e.decision.reason}
+                  </p>
                 ))}
               </div>
+            ))}
+            <div ref={bottom} />
+          </div>
+          <div className="border-t border-line p-3">
+            <div className="flex items-end gap-2">
+              <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} maxLength={2000}
+                onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); send(); } }}
+                placeholder="Write as the other person…" aria-label="Their message" className="min-h-[2.75rem] flex-1 resize-none" />
+              <Button variant="primary" icon={<Send />} onClick={() => send()} loading={run.isPending} disabled={!text.trim()}>Send</Button>
             </div>
-            <label className="flex items-center gap-2 text-sm text-ink-2">
-              <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)}
-                className="size-4 accent-[var(--color-accent)]" />
-              Compare with and without your voice
-            </label>
-            <div className="flex items-center justify-between border-t border-line pt-4">
-              <span className="inline-flex items-center gap-1 text-xs text-ink-3"><Kbd>{modKey}</Kbd><Kbd>Enter</Kbd> to run</span>
-              <Button variant="primary" onClick={go} loading={run.isPending} disabled={!text.trim()} icon={<Play />}>Run</Button>
+            <div className="mt-2 flex items-center justify-between text-[11px] text-ink-3">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={useTraining} onChange={(e) => setUseTraining(e.target.checked)}
+                  className="size-3.5 accent-[var(--color-accent)]" />
+                Use my training (personality, rules, voice)
+              </label>
+              <span className="inline-flex items-center gap-1"><Kbd>{modKey}</Kbd><Kbd>Enter</Kbd> to send</span>
             </div>
           </div>
         </Card>
 
-        <Card>
-          <CardHeader title="Agent decision" icon={<Sparkles />} subtitle={result ? `Answered in ${formatMs(result.latency_ms)}` : undefined} />
-          {run.isError && <Alert className="m-5">{run.error.message}</Alert>}
-          {!result && !run.isError && (
-            <Empty icon={<Sparkles className={cn(run.isPending && "animate-pulse text-accent")} />}
-              title={run.isPending ? "Thinking…" : "No result yet"}
-              hint="Run a message to see the action, the reason and the reply." />
-          )}
-          {result && (
-            <div className="space-y-6 p-5">
-              <DecisionView d={result} title={plain ? "With your voice" : undefined} />
-              {plain && <DecisionView d={plain} title="Without your voice" muted />}
-            </div>
+        <Card className="self-start">
+          <CardHeader title="How it read the last message" icon={<Sparkles />} />
+          {!last ? (
+            <p className="p-5 text-sm text-ink-3">Send a message to see the agent's reading: action, mood, topic and confidence.</p>
+          ) : (
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-4 p-5 text-sm">
+              <Fact label="Action">
+                <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset", ACTION[last.action].cls)}>{ACTION[last.action].label}</span>
+              </Fact>
+              <Fact label="Mood"><span className="capitalize">{last.emotion}</span></Fact>
+              <Fact label="Topic"><span className="capitalize">{last.topic}</span></Fact>
+              <Fact label="Confidence"><span className="capitalize">{last.confidence}</span></Fact>
+              <Fact label="Flags you" className="col-span-2">{last.follow_up ? "Yes, after its reply" : last.action === "escalate" ? "Yes, without replying" : "No"}</Fact>
+              <Fact label="Reason" className="col-span-2"><span className="text-ink-2">{last.reason}</span></Fact>
+            </dl>
           )}
         </Card>
       </div>
@@ -99,25 +160,11 @@ export function PlaygroundPage() {
   );
 }
 
-function DecisionView({ d, title, muted }: { d: Decision; title?: string; muted?: boolean }) {
+function Fact({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
   return (
-    <div className="space-y-4">
-      {title && <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">{title}</p>}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset", ACTION[d.action].cls)}>
-          {ACTION[d.action].label}
-        </span>
-        <span className="rounded-full bg-panel-2 px-2 py-0.5 text-xs text-ink-2">{d.topic} · {d.confidence} confidence</span>
-        <span className="text-sm text-ink-2">{d.reason}</span>
-      </div>
-      {d.reply && (
-        <div className="flex justify-end">
-          <div className={cn("max-w-[90%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-3 text-sm leading-relaxed",
-            muted ? "bg-panel-2 text-ink" : "bg-accent text-accent-ink")}>
-            {d.reply}
-          </div>
-        </div>
-      )}
+    <div className={className}>
+      <dt className="text-[11px] text-ink-3">{label}</dt>
+      <dd className="mt-1">{children}</dd>
     </div>
   );
 }

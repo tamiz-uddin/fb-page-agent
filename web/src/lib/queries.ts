@@ -20,6 +20,7 @@ export const keys = {
   insights: (days: number) => ["insights", days] as const,
   suggestions: ["knowledge", "suggestions"] as const,
   posts: ["posts"] as const,
+  training: ["training"] as const,
   threads: (q: string, needs: boolean) => ["threads", q, needs] as const,
   thread: (platform: string, senderId: string) => ["thread", platform, senderId] as const,
   events: (f: EventFilter) => ["events", f] as const,
@@ -34,7 +35,7 @@ export interface EventFilter {
   q?: string;
 }
 
-export const ATTENTION = ["escalated", "draft", "error"] as const;
+export const ATTENTION = ["escalated", "draft", "error", "follow_up"] as const;
 
 export const statsQuery = queryOptions({ queryKey: keys.stats, queryFn: api.stats, refetchInterval: 60_000 });
 export const settingsQuery = queryOptions({ queryKey: keys.settings, queryFn: api.settings });

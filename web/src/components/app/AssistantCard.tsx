@@ -52,7 +52,7 @@ export function AssistantCard() {
             <Row label="Remember people" hint="Keep a summary and facts about each person from direct messages.">
               <OnOff value={s.memory_enabled} label="Remember people" onChange={(v) => save.mutate({ memory_enabled: v })} />
             </Row>
-            <Row label="Write in my voice" hint="Use your style profile and past replies (see Voice).">
+            <Row label="Write in my voice" hint="Use your style profile and past replies (see Training).">
               <OnOff value={s.voice_enabled} label="Write in my voice" onChange={(v) => save.mutate({ voice_enabled: v })} />
             </Row>
             <Row label="Automatic replies per person per hour" hint="Above this, replies wait for you. 0 means no limit.">

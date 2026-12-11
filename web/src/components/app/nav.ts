@@ -25,7 +25,7 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "Agent",
     items: [
-      { to: "/voice", label: "Voice", icon: AudioLines, key: "v", description: "How the agent learns to write like you" },
+      { to: "/training", label: "Training", icon: AudioLines, key: "t", description: "Personality, rules and your voice" },
       { to: "/knowledge", label: "Knowledge", icon: BookOpen, key: "k", description: "What the agent knows" },
       { to: "/playground", label: "Playground", icon: FlaskConical, key: "p", description: "Try a message safely" },
     ],

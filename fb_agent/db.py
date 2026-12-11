@@ -31,7 +31,8 @@ DRAFT = "draft"            # review mode: waiting for approval
 DRY_RUN = "dry_run"        # dry-run mode: decided, nothing posted
 ERROR = "error"            # posting or deciding failed
 RESOLVED = "resolved"      # a human dealt with it
-NEEDS_ATTENTION = (ESCALATED, DRAFT, ERROR)
+FOLLOW_UP = "follow_up"    # the agent sent a holding reply; the owner still has to act
+NEEDS_ATTENTION = (ESCALATED, DRAFT, ERROR, FOLLOW_UP)
 
 metadata = sa.MetaData()
 
@@ -58,6 +59,7 @@ events = sa.Table(
     sa.Column("draft", sa.Text),             # agent's suggestion when a person sent something else
     sa.Column("topic", sa.String(40)),       # category chosen by the agent
     sa.Column("confidence", sa.String(10)),  # high | medium | low
+    sa.Column("emotion", sa.String(20)),     # the person's main feeling, as read by the agent
     sa.Index("idx_events_created", "created_at"),
     sa.Index("idx_events_status", "status"),
     sa.Index("idx_events_sender", "sender_id"),
@@ -322,7 +324,7 @@ def _hour_bucket(since: float):
 def stats(now: float | None = None) -> dict:
     now = now or time.time()
     day_ago, week_ago = now - 86400, now - 7 * 86400
-    recent = events.c.created_at >= day_ago
+    recent = (events.c.created_at >= day_ago) & events.c.text.is_not(None)
     count = sa.func.count().label("n")
     bucket = _hour_bucket(day_ago).label("h")
     with _tx() as conn:
@@ -337,7 +339,8 @@ def stats(now: float | None = None) -> dict:
             r.platform: r.n
             for r in conn.execute(sa.select(events.c.platform, count).where(recent).group_by(events.c.platform))
         }
-        total_7d = conn.execute(sa.select(sa.func.count()).where(events.c.created_at >= week_ago)).scalar_one()
+        total_7d = conn.execute(sa.select(sa.func.count()).where(
+            events.c.created_at >= week_ago, events.c.text.is_not(None))).scalar_one()
         avg_lat, max_lat = conn.execute(
             sa.select(sa.func.avg(events.c.latency_ms), sa.func.max(events.c.latency_ms))
             .where(recent, events.c.latency_ms.is_not(None))
@@ -352,7 +355,7 @@ def stats(now: float | None = None) -> dict:
     for r in hourly_rows:
         if 0 <= r.h < 24 and r.channel in ("dm", "comment"):
             hourly[r.h][r.channel] = r.n
-    handled = sum(by_status_24h.get(s, 0) for s in (SENT, HIDDEN, IGNORED))
+    handled = sum(by_status_24h.get(s, 0) for s in (SENT, HIDDEN, IGNORED, FOLLOW_UP))
     total_24h = sum(by_status_24h.values())
     return {
         "total_24h": total_24h,

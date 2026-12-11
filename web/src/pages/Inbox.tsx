@@ -20,7 +20,7 @@ import { keys } from "@/lib/queries";
 import { cn, modKey } from "@/lib/utils";
 import type { InboxSearch } from "@/router";
 
-const PENDING = new Set(["escalated", "draft", "error"]);
+const PENDING = new Set(["escalated", "draft", "error", "follow_up"]);
 const isPending = (e: AgentEvent) => PENDING.has(e.status);
 const threadKey = (t: Pick<Thread, "platform" | "sender_id">) => `${t.platform}:${t.sender_id}`;
 const threadName = (t: Thread) => t.name || senderName(t.last);
@@ -289,19 +289,21 @@ function Message({ e, now, targeted, busy, onApprove, onResolve, onHide, onEdit,
   onApprove: () => void; onResolve: () => void; onHide: () => void; onEdit: () => void; onReply: () => void;
 }) {
   const pending = isPending(e);
-  const proposed = e.action === "reply" && e.reply && e.status !== "sent" && e.status !== "resolved";
+  const proposed = e.action === "reply" && e.reply && !["sent", "resolved", "follow_up"].includes(e.status);
   const canApprove = pending && (e.action === "reply" || e.action === "hide") && !!(e.action === "hide" || e.reply);
   const time = new Date(e.created_at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
   return (
     <div className={cn("mb-4 space-y-1.5 rounded-xl", targeted && "ring-2 ring-accent/40 ring-offset-4 ring-offset-panel")}>
-      <div title={fullTime(e.created_at)}>
-        <Bubble side="left" meta={`${e.channel === "comment" ? "Comment · " : ""}${time}${e.status === "hidden" ? " · hidden" : ""}`}>
-          {e.text}
-        </Bubble>
-      </div>
-      {e.status === "sent" && e.reply && (
-        <Bubble side="right" meta={e.handled_by === "agent" ? "Sent by the agent" : `Sent by ${e.handled_by ?? "you"}`}>{e.reply}</Bubble>
+      {e.text != null && (
+        <div title={fullTime(e.created_at)}>
+          <Bubble side="left" meta={`${e.channel === "comment" ? "Comment · " : ""}${time}${e.status === "hidden" ? " · hidden" : ""}${e.emotion && e.emotion !== "neutral" ? ` · ${e.emotion}` : ""}`}>
+            {e.text}
+          </Bubble>
+        </div>
+      )}
+      {(e.status === "sent" || e.status === "follow_up" || (e.status === "resolved" && e.handled_by === "agent")) && e.reply && (
+        <Bubble side="right" meta={`${e.handled_by === "agent" ? "Sent by the agent" : `Sent by ${e.handled_by ?? "you"}`}${e.text == null ? ` · ${time}` : ""}`}>{e.reply}</Bubble>
       )}
       {proposed && (
         <Bubble side="right" tone="draft" meta={e.status === "dry_run" ? "Dry run: not sent" : "Suggested reply, not sent"}>{e.reply}</Bubble>
@@ -315,14 +317,14 @@ function Message({ e, now, targeted, busy, onApprove, onResolve, onHide, onEdit,
             <Button size="sm" variant="primary" icon={e.action === "hide" ? <EyeOff /> : <Check />}
               loading={busy === `approve-${e.id}`} onClick={onApprove}>{e.action === "hide" ? "Hide" : "Send"}</Button>
           )}
-          {e.action === "reply" && e.reply
+          {e.action === "reply" && e.reply && e.status !== "follow_up"
             ? <Button size="sm" icon={<PenLine />} onClick={onEdit}>Edit</Button>
             : <Button size="sm" icon={<PenLine />} onClick={onReply}>Reply</Button>}
           {e.channel === "comment" && e.action !== "hide" && (
             <Button size="sm" variant="ghost" icon={<EyeOff />} loading={busy === `hide-${e.id}`} onClick={onHide}>Hide</Button>
           )}
           <Button size="sm" variant="ghost" icon={<CheckCheck />} loading={busy === `resolve-${e.id}`} onClick={onResolve}>
-            {e.status === "escalated" ? "Resolve" : "Skip"}
+            {e.status === "escalated" || e.status === "follow_up" ? "Resolve" : "Skip"}
           </Button>
         </div>
       )}

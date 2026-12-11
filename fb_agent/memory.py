@@ -44,16 +44,17 @@ def context_for(platform: str, sender_id: str | None, channel: str) -> str:
 
 
 class MemoryUpdate(BaseModel):
-    summary: str = Field(description="Who this person is to the business, at most 3 sentences.")
+    summary: str = Field(description="Who this person is to the owner, at most 3 sentences.")
     new_facts: list[str] = Field(default_factory=list, description="New durable facts, each one short sentence.")
 
 
-MEMORY_PROMPT = """You keep a business owner's notes about one customer, so future replies can be personal.
+MEMORY_PROMPT = """You keep an account owner's notes about one person who messages them (a customer, or on a
+personal account a friend, relative or partner), so future replies can be personal.
 You get the current summary, the facts already saved, and the latest exchange.
 
 Return an updated summary (at most 3 sentences) and only NEW facts worth remembering for future
-conversations: orders and their dates, products and sizes they like, preferences, open issues,
-promised follow-ups. Each fact is one short sentence. Return no facts if nothing new and useful.
+conversations: who they are to the owner, orders and their dates, products and sizes they like,
+preferences, birthdays, plans they mentioned, open issues, promised follow-ups. Each fact is one short sentence. Return no facts if nothing new and useful.
 
 Never record: health, religion, politics, sexuality, ethnicity, financial or card details, passwords,
 government ID numbers, or exact home addresses. Never invent anything not stated in the exchange.
@@ -73,9 +74,9 @@ def update_after(event: dict) -> None:
 
     known = "\n".join(f"- {f['text']}" for f in db.list_facts(contact["id"], 30)) or "(none)"
     today = datetime.date.today().isoformat()
-    exchange = f"Customer: {(event.get('text') or '')[:1500]}"
+    exchange = f"They wrote: {(event.get('text') or '')[:1500]}"
     if event.get("status") == db.SENT and event.get("reply"):
-        exchange += f"\nBusiness replied: {event['reply'][:1500]}"
+        exchange += f"\nOwner's side replied: {event['reply'][:1500]}"
     content = (f"Today: {today}\n\n<summary>\n{contact['summary'] or '(none)'}\n</summary>\n\n"
                f"<saved_facts>\n{known}\n</saved_facts>\n\n<latest_exchange>\n{exchange}\n</latest_exchange>")
     result = ask_json(MEMORY_PROMPT, content, MemoryUpdate, max_tokens=800)

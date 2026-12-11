@@ -54,7 +54,7 @@ const routes = [
   createRoute({ getParentRoute: () => rootRoute, path: "/people", component: lazyRouteComponent(() => import("@/pages/PeoplePage"), "PeoplePage") }),
   createRoute({ getParentRoute: () => rootRoute, path: "/studio", component: lazyRouteComponent(() => import("@/pages/StudioPage"), "StudioPage") }),
   createRoute({ getParentRoute: () => rootRoute, path: "/insights", component: lazyRouteComponent(() => import("@/pages/InsightsPage"), "InsightsPage") }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/voice", component: lazyRouteComponent(() => import("@/pages/VoicePage"), "VoicePage") }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/training", component: lazyRouteComponent(() => import("@/pages/VoicePage"), "VoicePage") }),
   createRoute({ getParentRoute: () => rootRoute, path: "/knowledge", component: lazyRouteComponent(() => import("@/pages/Knowledge"), "KnowledgePage") }),
   createRoute({ getParentRoute: () => rootRoute, path: "/playground", component: lazyRouteComponent(() => import("@/pages/Playground"), "PlaygroundPage") }),
   createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: lazyRouteComponent(() => import("@/pages/SettingsPage"), "SettingsPage") }),
@@ -74,7 +74,7 @@ declare module "@tanstack/react-router" {
 
 export type AppPath =
   | "/" | "/inbox" | "/activity" | "/people" | "/studio" | "/insights"
-  | "/voice" | "/knowledge" | "/playground" | "/settings";
+  | "/training" | "/knowledge" | "/playground" | "/settings";
 
 /** Open (or with undefined, close) a conversation without leaving the page. */
 export function useOpenEvent() {

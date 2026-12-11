@@ -32,7 +32,7 @@ log = logging.getLogger("fb_agent.telegram")
 API = "https://api.telegram.org"
 PAIR_TTL = 600
 POLL_TIMEOUT = 30
-NOTIFY_STATUSES = (db.DRAFT, db.ESCALATED, db.ERROR)
+NOTIFY_STATUSES = (db.DRAFT, db.ESCALATED, db.ERROR, db.FOLLOW_UP)
 TEXT_LIMIT = 1200  # per quoted field; a Telegram message holds 4096 characters
 
 _client = httpx.Client(timeout=15.0)
@@ -41,6 +41,7 @@ _bot: dict | None = None
 STATUS_LABEL = {
     db.DRAFT: "Waiting for your approval",
     db.ESCALATED: "Needs you",
+    db.FOLLOW_UP: "Agent replied, please follow up",
     db.ERROR: "Failed to send",
     db.SENT: "Sent",
     db.HIDDEN: "Hidden",
@@ -191,13 +192,16 @@ def format_event(ev: dict, footer: str = "") -> str:
         f"<blockquote>{_clip(ev.get('text'))}</blockquote>",
     ]
     if ev.get("reply") and ev.get("action") == "reply":
-        lines += ["", "<b>Suggested reply</b>" if ev["status"] != db.SENT else "<b>Reply</b>", _clip(ev["reply"])]
+        sent = ev["status"] in (db.SENT, db.FOLLOW_UP)
+        lines += ["", "<b>Agent's reply (sent)</b>" if ev["status"] == db.FOLLOW_UP
+                  else "<b>Reply</b>" if sent else "<b>Suggested reply</b>", _clip(ev["reply"])]
     elif ev.get("action") == "hide" and ev["status"] not in (db.HIDDEN,):
         lines += ["", "<b>Suggested:</b> hide this comment"]
     if ev.get("reason") and ev["status"] in NOTIFY_STATUSES:
         lines += ["", f"<i>{_clip(ev['reason'])}</i>"]
     if ev.get("topic") and ev["status"] in NOTIFY_STATUSES:
-        lines += [f"Topic: {html.escape(ev['topic'])} · confidence: {html.escape(ev.get('confidence') or '?')}"]
+        lines += [f"Topic: {html.escape(ev['topic'])} · mood: {html.escape(ev.get('emotion') or '?')}"
+                  f" · confidence: {html.escape(ev.get('confidence') or '?')}"]
     if ev.get("error") and ev["status"] == db.ERROR:
         lines += [f"<i>Error: {_clip(ev['error'])}</i>"]
     if footer:
@@ -240,7 +244,7 @@ def _carry_out(event_id: int, op: str, text: str = "") -> tuple[dict | None, str
     ev = db.get_event(event_id)
     if not ev:
         return None, "That message no longer exists."
-    if ev["status"] in (db.SENT, db.HIDDEN):
+    if ev["status"] in (db.SENT, db.HIDDEN) or (ev["status"] == db.FOLLOW_UP and op == "approve"):
         return None, "Already handled."
     if op == "skip":
         updated = db.update_event(event_id, status=db.RESOLVED, handled_by=_who())
