@@ -51,5 +51,17 @@ class Settings:
         # Sends response_format={"type": "json_object"}; set false if the provider rejects it.
         self.openai_json_mode = os.environ.get("OPENAI_JSON_MODE", "true").lower() != "false"
 
+        # Dashboard
+        self.admin_username = _required("ADMIN_USERNAME")
+        # Generate with: python auth.py hash   (never store the plain password)
+        self.admin_password_hash = _required("ADMIN_PASSWORD_HASH")
+        # Signs the session cookie. Generate with: python -c "import secrets; print(secrets.token_urlsafe(48))"
+        self.session_secret = _required("SESSION_SECRET")
+        # true behind HTTPS (production). Set false only for http://localhost development.
+        self.cookie_secure = os.environ.get("COOKIE_SECURE", "true").lower() != "false"
+        self.database_path = os.environ.get("DATABASE_PATH", "data/agent.db")
+        # Stored messages and comments are deleted after this many days (0 = keep forever).
+        self.retention_days = int(os.environ.get("RETENTION_DAYS", "30"))
+
 
 settings = Settings()

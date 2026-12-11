@@ -86,6 +86,39 @@ def subscribe_page(fields: list[str]) -> dict:
     return _post(f"{settings.page_id}/subscribed_apps", {"subscribed_fields": ",".join(fields)})
 
 
+def _app_token() -> str:
+    return f"{settings.app_id}|{settings.app_secret}"
+
+
+def app_subscription_fields() -> tuple[str, list[str]]:
+    """(callback_url, fields) of the app's 'page' webhook subscription."""
+    data = _get(f"{settings.app_id}/subscriptions", _app_token())
+    for sub in data.get("data", []):
+        if sub.get("object") == "page":
+            return sub.get("callback_url", ""), [f["name"] for f in sub.get("fields", [])]
+    return "", []
+
+
+def set_app_subscription(callback_url: str, fields: list[str]) -> dict:
+    """Set which Page fields the app receives. Meta re-verifies the callback URL."""
+    resp = _client.post(
+        f"{_BASE}/{settings.app_id}/subscriptions",
+        data={
+            "object": "page",
+            "callback_url": callback_url,
+            "verify_token": settings.verify_token,
+            "fields": ",".join(fields),
+            "include_values": "true",
+            "access_token": _app_token(),
+        },
+    )
+    data = resp.json()
+    if "error" in data:
+        err = data["error"]
+        raise RuntimeError(f"App subscription failed: {err.get('code')} {err.get('message', '')[:200]}")
+    return data
+
+
 def subscribed_fields() -> list[str]:
     data = _get(f"{settings.page_id}/subscribed_apps", page_token())
     for app in data.get("data", []):

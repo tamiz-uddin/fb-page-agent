@@ -11,6 +11,10 @@ os.environ.update(
     ANTHROPIC_API_KEY="test-placeholder",
     DRY_RUN="false",
     LLM_PROVIDER="anthropic",
+    ADMIN_USERNAME="admin",
+    ADMIN_PASSWORD_HASH="scrypt:16384:8:1:AA==:AA==",
+    SESSION_SECRET="test-session-secret",
+    DATABASE_PATH=":memory:",
 )
 
 import httpx
