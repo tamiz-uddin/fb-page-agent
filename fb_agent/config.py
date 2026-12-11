@@ -3,6 +3,7 @@
 Secrets are never hardcoded: copy .env.example to .env and fill it in.
 """
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -29,7 +30,8 @@ class Settings:
         self.dry_run = os.environ.get("DRY_RUN", "true").lower() != "false"
         self.knowledge_file = os.environ.get("KNOWLEDGE_FILE", "knowledge.md")
         # Built-in pretraining pack (relationship playbooks, conversation craft), personal mode only.
-        self.pretraining_file = "pretraining.md"
+        # Lives next to the knowledge file: repo root in dev, the writable /data volume in Docker.
+        self.pretraining_file = str(Path(self.knowledge_file).with_name("pretraining.md"))
 
         # LLM provider: "anthropic" (Claude), "mistral" (Mistral API) or "openai" (any OpenAI-compatible API)
         self.llm_provider = os.environ.get("LLM_PROVIDER", "anthropic").strip().lower()

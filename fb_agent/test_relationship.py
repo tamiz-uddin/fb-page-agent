@@ -25,8 +25,11 @@ def _login(client):
 
 
 def test_pretraining_file_is_a_plain_default():
-    # No env var needed: the pack ships next to the code and is used directly.
-    assert app_module.settings.pretraining_file == "pretraining.md"
+    # No new env var: the pack sits next to the knowledge file (repo root in dev,
+    # the writable /data volume in Docker, so the dashboard can save it there).
+    from pathlib import Path
+
+    assert app_module.settings.pretraining_file == str(Path(app_module.settings.knowledge_file).with_name("pretraining.md"))
     assert "PRETRAINING_FILE" not in os.environ
 
 
