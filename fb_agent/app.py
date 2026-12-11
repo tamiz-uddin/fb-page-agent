@@ -34,6 +34,7 @@ import memory
 import profiles
 import studio
 import telegram_bot
+import timing
 import training
 import voice
 from agent import decide
@@ -100,14 +101,87 @@ async def _digest_loop() -> None:
         await asyncio.sleep(300)
 
 
+# --------------------------------------------------------------------------- natural timing
+
+_signals: dict[int, dict] = {}  # event id -> {"seen_at", "typing_at", "seen", "typed_at"}; lost on restart (harmless)
+
+
+def _signal(ev: dict, action: str) -> None:
+    connector = connectors.get(ev["platform"])
+    if hasattr(connector, "signal"):
+        try:
+            connector.signal(ev, action)
+        except Exception as exc:  # indicators are cosmetic: never block the reply
+            log.info("Sender action %s skipped for event %s: %s", action, ev["id"], type(exc).__name__)
+
+
+def _signals_due(now: float) -> list[tuple[dict, str]]:
+    waiting = {ev["id"]: ev for ev in db.waiting_events()}
+    for gone in set(_signals) - set(waiting):
+        _signals.pop(gone, None)
+    due = []
+    for ev_id, sig in _signals.items():
+        ev = waiting[ev_id]
+        if not sig["seen"] and now >= sig["seen_at"]:
+            sig["seen"] = True
+            due.append((ev, "mark_seen"))
+        if now >= sig["typing_at"] and now - sig.get("typed_at", 0) >= timing.TYPING_REFRESH:
+            sig["typed_at"] = now
+            due.append((ev, "typing_on"))
+    return due
+
+
+def deliver(ev: dict) -> dict:
+    """Send a reply that waited for its natural time (ev is already marked sending)."""
+    mode = current_mode()
+    if mode != "auto":  # the owner switched to review or dry run while it waited
+        updated = db.update_event(ev["id"], status=db.DRAFT if mode == "review" else db.DRY_RUN, send_at=None,
+                                  reason=f"{ev.get('reason') or ''} Held: the mode changed before it was sent.".strip())
+    else:
+        try:
+            perform(ev, "reply", ev["reply"] or "")
+            updated = db.update_event(ev["id"], status=db.FOLLOW_UP if ev.get("follow_up") else db.SENT,
+                                      send_at=None, error=None)
+        except Exception as exc:
+            updated = db.update_event(ev["id"], status=db.ERROR, error=graph_error_text(exc), send_at=None)
+            log.error("Delayed reply failed for event %s: %s", ev["id"], updated["error"])
+    bus.publish("event", updated)
+    telegram_bot.notify(updated)
+    if updated["status"] == db.ERROR:
+        autonomy.check_breaker(mode)
+    memory.schedule_update(updated)
+    return updated
+
+
+async def _delivery_loop() -> None:
+    for ev in db.waiting_events():  # after a restart: no "seen" again, only typing before the send
+        _signals[ev["id"]] = {"seen_at": 0, "typing_at": (ev["send_at"] or 0) - 5, "seen": True}
+    while True:
+        try:
+            now = time.time()
+            for ev, action in await asyncio.to_thread(_signals_due, now):
+                await asyncio.to_thread(_signal, ev, action)
+            for ev in await asyncio.to_thread(db.claim_due_replies, now):
+                _signals.pop(ev["id"], None)
+                await asyncio.to_thread(deliver, ev)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Delivery loop error")
+        await asyncio.sleep(1)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.init()
     if added := db.backfill_contacts():
         log.info("People: created %d from earlier messages", added)
     jobs.submit(profiles.backfill)
+    if stuck := db.release_stuck_sending():
+        log.warning("%d replies were interrupted while sending; marked for checking", stuck)
     bus.bind_loop(asyncio.get_running_loop())
-    tasks = [asyncio.create_task(_purge_loop()), asyncio.create_task(studio.publish_loop())]
+    tasks = [asyncio.create_task(_purge_loop()), asyncio.create_task(studio.publish_loop()),
+             asyncio.create_task(_delivery_loop())]
     if telegram_bot.enabled():
         tasks.append(asyncio.create_task(telegram_bot.poll_forever()))
         tasks.append(asyncio.create_task(_digest_loop()))
@@ -213,6 +287,10 @@ def perform(ev: dict, action: str, reply: str = "") -> None:
         raise ValueError(f"Nothing to perform for action {action!r}")
 
 
+class AlreadySent(RuntimeError):
+    pass
+
+
 def act(ev: dict, action: str, text: str, by: str) -> dict:
     """A person's decision (dashboard or Telegram): perform it, record it, tell the dashboard.
 
@@ -220,8 +298,16 @@ def act(ev: dict, action: str, text: str, by: str) -> dict:
     """
     if ev["status"] == db.FOLLOW_UP and action == "reply":
         return _follow_up(ev, text, by)
-    perform(ev, action, text)
-    fields = {"status": db.SENT if action == "reply" else db.HIDDEN, "handled_by": by, "error": None}
+    taken = ev["status"] == db.WAITING
+    if taken and not db.take_waiting(ev["id"]):
+        raise AlreadySent("This reply has just been sent.")
+    try:
+        perform(ev, action, text)
+    except Exception:
+        if taken:  # nothing went out: keep it for the owner, never auto-send it later
+            bus.publish("event", db.update_event(ev["id"], status=db.DRAFT, send_at=None))
+        raise
+    fields = {"status": db.SENT if action == "reply" else db.HIDDEN, "handled_by": by, "error": None, "send_at": None}
     if action == "reply":
         fields["reply"] = text
         # Keep the agent's unsent suggestion when the owner wrote something else: voice learning uses the pair.
@@ -263,6 +349,10 @@ def graph_error_text(exc: Exception) -> str:
 
 def _process(ev: dict) -> None:
     bus.publish("event", ev)
+    if ev["channel"] == "dm" and ev.get("sender_id") and timing.settings()["combine"]:
+        for merged in db.merge_waiting(ev["platform"], ev["sender_id"], ev["id"]):
+            _signals.pop(merged["id"], None)
+            bus.publish("event", merged)
     started = time.monotonic()
     context = assistant_context(ev)
     decision = decide(channel=ev["channel"], text=ev["text"], platform=ev["platform"], context=context,
@@ -292,6 +382,10 @@ def _process(ev: dict) -> None:
         fields["status"] = db.DRAFT
         if note:
             fields["reason"] = f"{decision.reason} {note}".strip()
+    elif decision.action == "reply" and timing.settings()["enabled"]:
+        when = timing.plan(ev["text"], decision.reply, decision.emotion, _last_reply_at(ev))
+        fields.update(status=db.WAITING, send_at=when["send_at"], follow_up=decision.follow_up)
+        _signals[ev["id"]] = {"seen_at": when["seen_at"], "typing_at": when["typing_at"], "seen": False}
     else:
         try:
             perform(ev, decision.action, decision.reply)
@@ -312,6 +406,15 @@ def _process(ev: dict) -> None:
     if fields["status"] == db.ERROR:
         autonomy.check_breaker(mode)
     memory.schedule_update(updated)
+
+
+def _last_reply_at(ev: dict) -> float | None:
+    """When we last answered this person (for a live back-and-forth, replies come quicker)."""
+    if not ev.get("sender_id"):
+        return None
+    sent = [e["updated_at"] for e in db.thread_events(ev["platform"], ev["sender_id"], 6)
+            if e["id"] != ev["id"] and e["status"] in (db.SENT, db.FOLLOW_UP)]
+    return max(sent) if sent else None
 
 
 def assistant_context(ev: dict) -> str:

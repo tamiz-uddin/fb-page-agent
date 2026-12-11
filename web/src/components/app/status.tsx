@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, Check, CheckCheck, CornerDownRight, EyeOff, FileEdit, FlaskConical, Loader2, MessageCircle,
+  AlertTriangle, Check, CheckCheck, Clock, CornerDownRight, Layers, EyeOff, FileEdit, FlaskConical, Loader2, MessageCircle,
   MessageSquareText, MinusCircle, XCircle,
 } from "lucide-react";
 import type { AgentEvent, Channel, Platform, Status } from "@/lib/api";
@@ -16,6 +16,9 @@ export const STATUS: Record<Status, { label: string; icon: typeof Check; cls: st
   error: { label: "Error", icon: XCircle, cls: "text-critical bg-critical/10 ring-critical/30" },
   resolved: { label: "Resolved", icon: CheckCheck, cls: "text-good bg-good/8 ring-good/20" },
   follow_up: { label: "Follow up", icon: CornerDownRight, cls: "text-warning bg-warning/10 ring-warning/30" },
+  waiting: { label: "Replying soon", icon: Clock, cls: "text-info bg-info/10 ring-info/25" },
+  sending: { label: "Sending", icon: Loader2, cls: "text-info bg-info/10 ring-info/25" },
+  merged: { label: "Answered together", icon: Layers, cls: "text-ink-3 bg-hover ring-line" },
 };
 
 export const STATUS_OPTIONS = Object.entries(STATUS).map(([value, s]) => ({ value: value as Status, label: s.label }));
@@ -25,7 +28,7 @@ export function StatusBadge({ status, className }: { status: Status; className?:
   const Icon = s.icon;
   return (
     <span className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset", s.cls, className)}>
-      <Icon className={cn("size-3", status === "thinking" && "animate-spin")} aria-hidden />
+      <Icon className={cn("size-3", (status === "thinking" || status === "sending") && "animate-spin")} aria-hidden />
       {s.label}
     </span>
   );

@@ -22,6 +22,8 @@ import openai
 import pytest
 
 import agent
+import ai_provider
+import db
 
 
 class _FakeCompletions:
@@ -36,16 +38,20 @@ class _FakeCompletions:
         return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
 
 
+def _use(monkeypatch, **changes):
+    base = dict(provider="openai", model="test-model", base_url="https://api.example.test/v1", json_mode=True,
+                api_key="placeholder", source="test")
+    monkeypatch.setattr(ai_provider, "current", lambda: ai_provider.LLMConfig(**{**base, **changes}))
+
+
 @pytest.fixture
 def fake(monkeypatch):
-    monkeypatch.setattr(agent.settings, "llm_provider", "openai")
-    monkeypatch.setattr(agent.settings, "openai_model", "test-model")
-    monkeypatch.setattr(agent.settings, "openai_json_mode", True)
+    _use(monkeypatch)
 
     def install(content=None, error=None):
         completions = _FakeCompletions(content, error)
         client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
-        monkeypatch.setattr(agent, "_openai_client", lambda: client)
+        monkeypatch.setattr(ai_provider, "openai_client", lambda cfg: client)
         return completions
 
     return install
@@ -87,7 +93,63 @@ def test_api_error_escalates(fake):
 
 
 def test_json_mode_off(fake, monkeypatch):
-    monkeypatch.setattr(agent.settings, "openai_json_mode", False)
+    _use(monkeypatch, json_mode=False)
     c = fake('{"action": "ignore", "reply": "", "reason": "ok"}')
     agent.decide("comment", "ok")
     assert "response_format" not in c.kwargs
+
+
+def test_mistral_provider_config(monkeypatch):
+    from config import Settings
+
+    monkeypatch.setenv("LLM_PROVIDER", "mistral")
+    monkeypatch.setenv("MISTRAL_API_KEY", "placeholder")
+    monkeypatch.setenv("MISTRAL_MODEL", "some-model")
+    monkeypatch.delenv("MISTRAL_BASE_URL", raising=False)
+    s = Settings()
+    assert s.openai_compatible and s.openai_model == "some-model"
+    assert s.openai_base_url == "https://api.mistral.ai/v1"
+    monkeypatch.setenv("MISTRAL_BASE_URL", "https://api.eu.mistral.ai/v1")
+    assert Settings().openai_base_url == "https://api.eu.mistral.ai/v1"
+
+
+@pytest.fixture
+def store():
+    db.init()
+    db.clear_all()
+    for k in ("llm_config", "llm_key_mistral", "llm_key_openai", "llm_key_anthropic"):
+        db.set_setting(k, "")
+    ai_provider._invalidate()
+    yield
+    for k in ("llm_config", "llm_key_mistral", "llm_key_openai", "llm_key_anthropic"):
+        db.set_setting(k, "")
+    ai_provider._invalidate()
+
+
+def test_dashboard_config_overrides_env_and_keeps_key_secret(store):
+    assert ai_provider.current().source == ".env"
+    cfg = ai_provider.draft("mistral", "m-1", None, True, "placeholder-key-1")
+    out = ai_provider.save(cfg, new_key=True)
+    assert out["provider"] == "mistral" and out["has_key"] and "placeholder-key-1" not in str(out)
+    assert "placeholder-key-1" not in (db.get_setting("llm_key_mistral") or "")  # encrypted at rest
+    now = ai_provider.current()
+    assert (now.source, now.model, now.base_url, now.api_key) == ("dashboard", "m-1", "https://api.mistral.ai/v1",
+                                                                  "placeholder-key-1")
+    # Same host without a key reuses the saved one; another host needs the key again.
+    assert ai_provider.draft("mistral", "m-2", None, True, None).api_key == "placeholder-key-1"
+    with pytest.raises(ai_provider.ConfigError):
+        ai_provider.draft("mistral", "m-2", "https://evil.example.test/v1", True, None)
+    assert ai_provider.reset_to_env()["source"] == ".env"
+
+
+def test_base_url_rules(store):
+    assert ai_provider.check_url("http://localhost:11434/v1/") == "http://localhost:11434/v1"
+    for bad in ("http://example.test/v1", "ftp://x", "not a url"):
+        with pytest.raises(ai_provider.ConfigError):
+            ai_provider.check_url(bad)
+
+
+def test_errors_are_explained_without_provider_text():
+    class E(Exception):
+        status_code = 401
+    assert ai_provider._explain(E("sk-secret-looking")) == "The API key was rejected."

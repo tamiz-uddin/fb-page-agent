@@ -239,12 +239,12 @@ def _who() -> str:
 
 def _carry_out(event_id: int, op: str, text: str = "") -> tuple[dict | None, str]:
     """Returns (updated event or None, short result for the owner)."""
-    from app import act, graph_error_text
+    from app import AlreadySent, act, graph_error_text
 
     ev = db.get_event(event_id)
     if not ev:
         return None, "That message no longer exists."
-    if ev["status"] in (db.SENT, db.HIDDEN) or (ev["status"] == db.FOLLOW_UP and op == "approve"):
+    if ev["status"] in (db.SENT, db.HIDDEN, db.SENDING, db.MERGED) or (ev["status"] == db.FOLLOW_UP and op == "approve"):
         return None, "Already handled."
     if op == "skip":
         updated = db.update_event(event_id, status=db.RESOLVED, handled_by=_who())
@@ -258,6 +258,8 @@ def _carry_out(event_id: int, op: str, text: str = "") -> tuple[dict | None, str
         action = "reply"
     try:
         updated = act(ev, action, text, _who())
+    except AlreadySent:
+        return None, "Already sent."
     except Exception as exc:
         return None, f"Facebook rejected it: {graph_error_text(exc)}"
     return updated, "Sent." if action == "reply" else "Hidden."

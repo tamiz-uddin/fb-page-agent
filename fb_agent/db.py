@@ -32,6 +32,9 @@ DRY_RUN = "dry_run"        # dry-run mode: decided, nothing posted
 ERROR = "error"            # posting or deciding failed
 RESOLVED = "resolved"      # a human dealt with it
 FOLLOW_UP = "follow_up"    # the agent sent a holding reply; the owner still has to act
+WAITING = "waiting"        # reply decided, goes out at send_at (natural timing)
+SENDING = "sending"        # being sent right now (taken from waiting)
+MERGED = "merged"          # the person wrote again before the reply went out; answered together
 NEEDS_ATTENTION = (ESCALATED, DRAFT, ERROR, FOLLOW_UP)
 
 metadata = sa.MetaData()
@@ -60,6 +63,8 @@ events = sa.Table(
     sa.Column("topic", sa.String(40)),       # category chosen by the agent
     sa.Column("confidence", sa.String(10)),  # high | medium | low
     sa.Column("emotion", sa.String(20)),     # the person's main feeling, as read by the agent
+    sa.Column("send_at", sa.Float),          # when a waiting reply goes out
+    sa.Column("follow_up", sa.Boolean),      # the waiting reply is a holding reply (becomes follow_up)
     sa.Index("idx_events_created", "created_at"),
     sa.Index("idx_events_status", "status"),
     sa.Index("idx_events_sender", "sender_id"),
@@ -597,6 +602,53 @@ def claim_due_posts(now: float) -> list[dict]:
 def delete_post(post_id: int) -> bool:
     with _tx() as conn:
         return conn.execute(sa.delete(posts).where(posts.c.id == post_id)).rowcount > 0
+
+
+def claim_due_replies(now: float) -> list[dict]:
+    """Waiting replies whose time has come, marked as sending so nothing else takes them."""
+    with _tx() as conn:
+        due = [dict(r._mapping) for r in conn.execute(
+            sa.select(events).where(events.c.status == WAITING, events.c.send_at <= now).order_by(events.c.id))]
+        taken = []
+        for ev in due:
+            if conn.execute(sa.update(events).where(events.c.id == ev["id"], events.c.status == WAITING)
+                            .values(status=SENDING)).rowcount:
+                taken.append({**ev, "status": SENDING})
+        return taken
+
+
+def take_waiting(event_id: int) -> bool:
+    """Move one waiting reply to sending (the owner sends it now). False if it already left."""
+    with _tx() as conn:
+        return conn.execute(sa.update(events).where(events.c.id == event_id, events.c.status == WAITING)
+                            .values(status=SENDING)).rowcount > 0
+
+
+def waiting_events() -> list[dict]:
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(sa.select(events).where(events.c.status == WAITING))]
+
+
+def merge_waiting(platform: str, sender_id: str, before_id: int) -> list[dict]:
+    """The person wrote again: their earlier unsent replies are dropped and answered together."""
+    with _tx() as conn:
+        rows = [dict(r._mapping) for r in conn.execute(sa.select(events).where(
+            events.c.platform == platform, events.c.sender_id == sender_id, events.c.channel == "dm",
+            events.c.status == WAITING, events.c.id < before_id))]
+        merged = []
+        for ev in rows:
+            if conn.execute(sa.update(events).where(events.c.id == ev["id"], events.c.status == WAITING)
+                            .values(status=MERGED, send_at=None)).rowcount:
+                merged.append({**ev, "status": MERGED, "send_at": None})
+        return merged
+
+
+def release_stuck_sending() -> int:
+    """After a restart: a reply caught mid-send may or may not have gone out. Never send it twice:
+    mark it as an error so the owner checks the conversation."""
+    with _tx() as conn:
+        return conn.execute(sa.update(events).where(events.c.status == SENDING).values(
+            status=ERROR, error="Interrupted while sending. Check the conversation before sending again.")).rowcount
 
 
 def get_setting(key: str, default: str | None = None) -> str | None:

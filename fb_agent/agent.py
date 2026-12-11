@@ -4,21 +4,21 @@ The model returns a structured Decision (reply / hide / escalate / ignore). The
 code, not the model, carries out the action, so the model can never do
 anything outside these four choices.
 
-Two providers, chosen with LLM_PROVIDER in .env:
+Providers (chosen on the Settings page, or with LLM_PROVIDER in .env; see ai_provider.py):
 - "anthropic": Claude through the Anthropic SDK
+- "mistral":   Mistral's chat completions API
 - "openai":    any OpenAI-compatible Chat Completions API (OpenAI, OpenRouter,
-               Groq, DeepSeek, Together, a local Ollama or LM Studio, ...),
-               selected with OPENAI_BASE_URL and OPENAI_MODEL
+               Groq, DeepSeek, Together, a local Ollama or LM Studio, ...)
 """
 import json
 import logging
 import re
-from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+import ai_provider
 from config import settings
 
 log = logging.getLogger("fb_agent.agent")
@@ -249,10 +249,11 @@ def decide(channel: Literal["dm", "comment"], text: str, platform: str = "facebo
     scope: "personal", "conversation" or "business"; see system_prompt."""
     content = _user_content(channel, text, platform)
     system = system_prompt(context, scope)
-    if settings.llm_provider == "openai":
-        decision = _decide_openai(system, content)
+    cfg = ai_provider.current()
+    if cfg.openai_compatible:
+        decision = _decide_openai(cfg, system, content)
     else:
-        decision = _decide_anthropic(system, content)
+        decision = _decide_anthropic(cfg, system, content)
 
     if channel == "dm" and decision.action == "hide":
         decision = _escalate("Direct messages cannot be hidden.")
@@ -265,19 +266,12 @@ def decide(channel: Literal["dm", "comment"], text: str, platform: str = "facebo
 
 # --- Anthropic (Claude) -----------------------------------------------------
 
-@lru_cache(maxsize=1)
-def _anthropic_client():
-    import anthropic
-
-    return anthropic.Anthropic()  # ANTHROPIC_API_KEY or an `ant auth login` profile
-
-
-def _decide_anthropic(system: str, content: str) -> Decision:
+def _decide_anthropic(cfg, system: str, content: str) -> Decision:
     import anthropic
 
     try:
-        response = _anthropic_client().beta.messages.parse(
-            model=settings.claude_model,
+        response = ai_provider.anthropic_client(cfg).beta.messages.parse(
+            model=cfg.model,
             max_tokens=2000,
             system=system,
             messages=[{"role": "user", "content": content}],
@@ -303,17 +297,6 @@ def _decide_anthropic(system: str, content: str) -> Decision:
 
 # --- OpenAI-compatible ------------------------------------------------------
 
-@lru_cache(maxsize=1)
-def _openai_client():
-    import openai
-
-    return openai.OpenAI(
-        api_key=settings.openai_api_key,
-        base_url=settings.openai_base_url or None,  # None = api.openai.com
-        timeout=60.0,
-    )
-
-
 def _parse_json_decision(content: str) -> Decision | None:
     # Some models wrap JSON in ```json fences or add a sentence around it.
     match = re.search(r"\{.*\}", content, re.DOTALL)
@@ -325,16 +308,16 @@ def _parse_json_decision(content: str) -> Decision | None:
         return None
 
 
-def _decide_openai(system: str, content: str) -> Decision:
+def _decide_openai(cfg, system: str, content: str) -> Decision:
     import openai
 
     kwargs = {}
-    if settings.openai_json_mode:
+    if cfg.json_mode:
         kwargs["response_format"] = {"type": "json_object"}
 
     try:
-        response = _openai_client().chat.completions.create(
-            model=settings.openai_model,
+        response = ai_provider.openai_client(cfg).chat.completions.create(
+            model=cfg.model,
             messages=[
                 {"role": "system", "content": system + JSON_INSTRUCTIONS},
                 {"role": "user", "content": content},
@@ -348,7 +331,7 @@ def _decide_openai(system: str, content: str) -> Decision:
         log.error("OpenAI-compatible API error %s: %s", e.status_code, str(e)[:300])
         return _escalate("LLM API error.")
     except openai.APIConnectionError:
-        log.error("Could not reach the OpenAI-compatible API at %s", settings.openai_base_url or "api.openai.com")
+        log.error("Could not reach the OpenAI-compatible API at %s", cfg.base_url or "api.openai.com")
         return _escalate("LLM unreachable.")
 
     if not response.choices:
@@ -373,14 +356,15 @@ class LLMError(RuntimeError):
 
 def ask_json(system: str, content: str, schema: type[BaseModel], max_tokens: int = 2000) -> BaseModel:
     """One structured LLM call for background tasks. Raises LLMError instead of escalating."""
-    if settings.llm_provider == "openai":
+    cfg = ai_provider.current()
+    if cfg.openai_compatible:
         import openai
 
-        kwargs = {"response_format": {"type": "json_object"}} if settings.openai_json_mode else {}
+        kwargs = {"response_format": {"type": "json_object"}} if cfg.json_mode else {}
         shape = json.dumps(schema.model_json_schema())
         try:
-            response = _openai_client().chat.completions.create(
-                model=settings.openai_model,
+            response = ai_provider.openai_client(cfg).chat.completions.create(
+                model=cfg.model,
                 messages=[
                     {"role": "system", "content": f"{system}\n\nRespond with only a JSON object matching this "
                                                   f"JSON Schema, no other text:\n{shape}"},
@@ -400,8 +384,8 @@ def ask_json(system: str, content: str, schema: type[BaseModel], max_tokens: int
     import anthropic
 
     try:
-        response = _anthropic_client().beta.messages.parse(
-            model=settings.claude_model,
+        response = ai_provider.anthropic_client(cfg).beta.messages.parse(
+            model=cfg.model,
             max_tokens=max_tokens,
             system=system,
             messages=[{"role": "user", "content": content}],

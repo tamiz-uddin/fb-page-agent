@@ -4,7 +4,7 @@ export type Channel = "dm" | "comment";
 export type Platform = "facebook" | "instagram";
 export type Status =
   | "thinking" | "sent" | "hidden" | "ignored" | "escalated"
-  | "draft" | "dry_run" | "error" | "resolved" | "follow_up";
+  | "draft" | "dry_run" | "error" | "resolved" | "follow_up" | "waiting" | "sending" | "merged";
 export type Action = "reply" | "hide" | "escalate" | "ignore";
 export type Mode = "auto" | "review" | "dry_run";
 
@@ -30,6 +30,7 @@ export interface AgentEvent {
   topic: string | null;
   confidence: "high" | "medium" | "low" | null;
   emotion: string | null;
+  send_at?: number | null;
 }
 
 export interface Training {
@@ -175,6 +176,39 @@ export interface AppSettings {
   page_id: string;
 }
 
+export interface ReplyTiming {
+  enabled: boolean;
+  min_seconds: number;
+  max_seconds: number;
+  typing_cps: number;
+  busy_chance: number;
+  combine: boolean;
+  sleep_enabled: boolean;
+  sleep_start: string;
+  sleep_end: string;
+}
+
+export type AIProviderId = "mistral" | "anthropic" | "openai";
+
+export interface AIConfig {
+  provider: AIProviderId;
+  model: string;
+  base_url: string;
+  json_mode: boolean;
+  source: "dashboard" | ".env";
+  has_key: boolean;
+  saved_keys: Record<AIProviderId, boolean>;
+  providers: { id: AIProviderId; label: string; default_url: string; urls: { url: string; label: string }[] }[];
+}
+
+export interface AIDraft {
+  provider: AIProviderId;
+  model: string;
+  base_url?: string | null;
+  json_mode: boolean;
+  api_key?: string | null;
+}
+
 export interface Health {
   checked_at: number;
   token: {
@@ -182,7 +216,7 @@ export interface Health {
     missing_scopes?: string[]; can_publish?: boolean; error?: string;
   };
   webhook: { ok: boolean; callback_url?: string; app_fields?: string[]; page_fields?: string[]; error?: string };
-  llm: { provider: string; model: string };
+  llm: { provider: string; model: string; ok?: boolean };
 }
 
 export interface Decision {
@@ -277,10 +311,19 @@ export const api = {
   reply: (id: number, text: string) => request<AgentEvent>("POST", `/events/${id}/reply`, { text }),
   hide: (id: number) => request<AgentEvent>("POST", `/events/${id}/hide`),
   resolve: (id: number) => request<AgentEvent>("POST", `/events/${id}/resolve`),
+  hold: (id: number) => request<AgentEvent>("POST", `/events/${id}/hold`),
+  timing: () => request<ReplyTiming>("GET", "/timing"),
+  saveTiming: (body: Partial<ReplyTiming>) => request<ReplyTiming>("PUT", "/timing", body),
 
   stats: () => request<Stats>("GET", "/stats"),
   settings: () => request<AppSettings>("GET", "/settings"),
   setMode: (mode: Mode) => request<AppSettings>("PUT", "/settings", { mode }),
+  ai: () => request<AIConfig>("GET", "/ai"),
+  saveAI: (body: AIDraft) => request<AIConfig>("PUT", "/ai", body),
+  aiModels: (body: AIDraft) => request<{ models: string[] }>("POST", "/ai/models", body),
+  testAI: (body: AIDraft) => request<{ ok: boolean; ms?: number; error?: string }>("POST", "/ai/test", body),
+  forgetAIKey: (provider: AIProviderId) => request<AIConfig>("DELETE", `/ai/key/${provider}`),
+  resetAI: () => request<AIConfig>("POST", "/ai/reset"),
   knowledge: () => request<{ content: string; updated_at: number | null }>("GET", "/knowledge"),
   saveKnowledge: (content: string) =>
     request<{ content: string; updated_at: number }>("PUT", "/knowledge", { content }),

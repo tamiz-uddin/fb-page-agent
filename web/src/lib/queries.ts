@@ -8,6 +8,8 @@ export const keys = {
   me: ["me"] as const,
   stats: ["stats"] as const,
   settings: ["settings"] as const,
+  ai: ["ai"] as const,
+  timing: ["timing"] as const,
   health: ["health"] as const,
   knowledge: ["knowledge"] as const,
   security: ["security"] as const,

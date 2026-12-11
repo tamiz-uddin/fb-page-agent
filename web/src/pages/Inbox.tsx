@@ -3,7 +3,7 @@
 // wrote and every reply, with actions inline and one reply box at the bottom.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowLeft, Check, CheckCheck, CheckCircle2, Clock, EyeOff, MessageSquareText, PenLine, Search, Send, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, CheckCircle2, Clock, EyeOff, MessageSquareText, Pause, PenLine, Search, Send, TriangleAlert, X } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Bubble, MESSAGING_WINDOW_S } from "@/components/app/EventSheet";
@@ -20,7 +20,7 @@ import { keys } from "@/lib/queries";
 import { cn, modKey } from "@/lib/utils";
 import type { InboxSearch } from "@/router";
 
-const PENDING = new Set(["escalated", "draft", "error", "follow_up"]);
+const PENDING = new Set(["escalated", "draft", "error", "follow_up", "waiting"]);
 const isPending = (e: AgentEvent) => PENDING.has(e.status);
 const threadKey = (t: Pick<Thread, "platform" | "sender_id">) => `${t.platform}:${t.sender_id}`;
 const threadName = (t: Thread) => t.name || senderName(t.last);
@@ -243,6 +243,7 @@ function ThreadView({ id, onBack }: { id: string; onBack: () => void }) {
               <Message e={e} now={now} targeted={e.id === target.id && !targetIsLatest} busy={busy}
                 onApprove={() => act(`approve-${e.id}`, () => api.approve(e.id), e.action === "hide" ? "Comment hidden" : "Reply sent")}
                 onResolve={() => act(`resolve-${e.id}`, () => api.resolve(e.id), "Marked resolved")}
+                onHold={() => act(`hold-${e.id}`, () => api.hold(e.id), "Held as a draft")}
                 onHide={() => act(`hide-${e.id}`, () => api.hide(e.id), "Comment hidden")}
                 onEdit={() => edit(e)} onReply={() => replyTo(e)} />
             </Fragment>
@@ -284,12 +285,25 @@ function ThreadView({ id, onBack }: { id: string; onBack: () => void }) {
   );
 }
 
-function Message({ e, now, targeted, busy, onApprove, onResolve, onHide, onEdit, onReply }: {
+function Countdown({ at }: { at: number }) {
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const left = Math.max(0, Math.round(at - now));
+  const text = left >= 3600 ? new Date(at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+    : left >= 60 ? `${Math.floor(left / 60)}m ${left % 60}s` : `${left}s`;
+  return <>{left >= 3600 ? `Sends at ${text}` : left > 0 ? `Sends in ${text}` : "Sending…"}</>;
+}
+
+function Message({ e, now, targeted, busy, onApprove, onResolve, onHold, onHide, onEdit, onReply }: {
   e: AgentEvent; now: number; targeted: boolean; busy: string | null;
-  onApprove: () => void; onResolve: () => void; onHide: () => void; onEdit: () => void; onReply: () => void;
+  onApprove: () => void; onResolve: () => void; onHold: () => void; onHide: () => void; onEdit: () => void; onReply: () => void;
 }) {
   const pending = isPending(e);
-  const proposed = e.action === "reply" && e.reply && !["sent", "resolved", "follow_up"].includes(e.status);
+  const waiting = e.status === "waiting";
+  const proposed = e.action === "reply" && e.reply && !["sent", "resolved", "follow_up", "waiting", "sending", "merged"].includes(e.status);
   const canApprove = pending && (e.action === "reply" || e.action === "hide") && !!(e.action === "hide" || e.reply);
   const time = new Date(e.created_at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
@@ -308,6 +322,12 @@ function Message({ e, now, targeted, busy, onApprove, onResolve, onHide, onEdit,
       {proposed && (
         <Bubble side="right" tone="draft" meta={e.status === "dry_run" ? "Dry run: not sent" : "Suggested reply, not sent"}>{e.reply}</Bubble>
       )}
+      {(waiting || e.status === "sending") && e.reply && (
+        <Bubble side="right" tone="draft" meta={waiting && e.send_at ? <Countdown at={e.send_at} /> : "Sending…"}>{e.reply}</Bubble>
+      )}
+      {e.status === "merged" && (
+        <p className="text-right text-[11px] text-ink-3">Answered together with the next message</p>
+      )}
       {pending && (
         <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
           <StatusBadge status={e.status} />
@@ -315,7 +335,10 @@ function Message({ e, now, targeted, busy, onApprove, onResolve, onHide, onEdit,
           {e.error && <span className="max-w-[28rem] truncate text-[11px] text-critical" title={e.error}>{e.error}</span>}
           {canApprove && (
             <Button size="sm" variant="primary" icon={e.action === "hide" ? <EyeOff /> : <Check />}
-              loading={busy === `approve-${e.id}`} onClick={onApprove}>{e.action === "hide" ? "Hide" : "Send"}</Button>
+              loading={busy === `approve-${e.id}`} onClick={onApprove}>{e.action === "hide" ? "Hide" : waiting ? "Send now" : "Send"}</Button>
+          )}
+          {waiting && (
+            <Button size="sm" variant="ghost" icon={<Pause />} loading={busy === `hold-${e.id}`} onClick={onHold}>Hold</Button>
           )}
           {e.action === "reply" && e.reply && e.status !== "follow_up"
             ? <Button size="sm" icon={<PenLine />} onClick={onEdit}>Edit</Button>
@@ -323,9 +346,11 @@ function Message({ e, now, targeted, busy, onApprove, onResolve, onHide, onEdit,
           {e.channel === "comment" && e.action !== "hide" && (
             <Button size="sm" variant="ghost" icon={<EyeOff />} loading={busy === `hide-${e.id}`} onClick={onHide}>Hide</Button>
           )}
-          <Button size="sm" variant="ghost" icon={<CheckCheck />} loading={busy === `resolve-${e.id}`} onClick={onResolve}>
-            {e.status === "escalated" || e.status === "follow_up" ? "Resolve" : "Skip"}
-          </Button>
+          {!waiting && (
+            <Button size="sm" variant="ghost" icon={<CheckCheck />} loading={busy === `resolve-${e.id}`} onClick={onResolve}>
+              {e.status === "escalated" || e.status === "follow_up" ? "Resolve" : "Skip"}
+            </Button>
+          )}
         </div>
       )}
       {!pending && e.channel === "comment" && e.status !== "hidden" && (

@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
+import ai_provider
 import auth
 import bus
 import db
@@ -24,6 +25,7 @@ import profiles
 import security
 import studio
 import telegram_bot
+import timing
 import training
 import voice
 from agent import decide
@@ -191,10 +193,14 @@ class SendBody(BaseModel):
 
 
 async def _act(ev: dict, action: str, text: str, user: str) -> dict:
-    from app import act, graph_error_text
+    from app import AlreadySent, act, graph_error_text
 
+    if ev["status"] in (db.SENDING, db.MERGED):
+        raise HTTPException(status_code=409, detail="This reply is being sent, or was answered together with a later message")
     try:
         return await run_in_threadpool(act, ev, action, text, user)
+    except AlreadySent as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Facebook rejected it: {graph_error_text(exc)}")
 
@@ -214,6 +220,17 @@ async def approve(event_id: int, user: str = User) -> dict:
 async def reply(event_id: int, body: SendBody, user: str = User) -> dict:
     """Send a reply written (or edited) by the admin."""
     return await _act(_event_or_404(event_id), "reply", body.text.strip(), user)
+
+
+@router.post("/events/{event_id}/hold")
+def hold(event_id: int, user: str = User) -> dict:
+    """Stop a waiting reply from going out: it becomes a draft for the owner."""
+    ev = _event_or_404(event_id)
+    if ev["status"] != db.WAITING or not db.take_waiting(event_id):
+        raise HTTPException(status_code=409, detail="This reply is no longer waiting")
+    updated = db.update_event(event_id, status=db.DRAFT, send_at=None)
+    bus.publish("event", updated)
+    return updated
 
 
 @router.post("/events/{event_id}/hide")
@@ -278,8 +295,8 @@ def get_settings(_: str = User) -> dict:
 
     return {
         "mode": current_mode(),
-        "llm_provider": settings.llm_provider,
-        "llm_model": settings.openai_model if settings.llm_provider == "openai" else settings.claude_model,
+        "llm_provider": ai_provider.current().provider,
+        "llm_model": ai_provider.current().model,
         "retention_days": settings.retention_days,
         "page_id": settings.page_id,
     }
@@ -311,6 +328,99 @@ def put_knowledge(body: KnowledgeBody, _: str = User) -> dict:
     tmp.write_text(body.content, encoding="utf-8")
     tmp.replace(path)
     return {"content": body.content, "updated_at": path.stat().st_mtime}
+
+
+# --------------------------------------------------------------------------- reply timing
+
+
+class TimingBody(BaseModel):
+    enabled: bool | None = None
+    min_seconds: int | None = Field(None, ge=0, le=600)
+    max_seconds: int | None = Field(None, ge=5, le=3600)
+    typing_cps: float | None = Field(None, ge=1, le=20)
+    busy_chance: float | None = Field(None, ge=0, le=1)
+    combine: bool | None = None
+    sleep_enabled: bool | None = None
+    sleep_start: str | None = Field(None, pattern=r"^\d{1,2}:\d{2}$")
+    sleep_end: str | None = Field(None, pattern=r"^\d{1,2}:\d{2}$")
+
+
+@router.get("/timing")
+def timing_get(_: str = User) -> dict:
+    return timing.settings()
+
+
+@router.put("/timing")
+def timing_put(body: TimingBody, _: str = User) -> dict:
+    try:
+        return timing.save(body.model_dump(exclude_none=True))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Use 24-hour times like 01:00") from None
+
+
+# --------------------------------------------------------------------------- AI provider
+
+
+class AIBody(BaseModel):
+    provider: Literal["mistral", "anthropic", "openai"]
+    model: str = Field("", max_length=200)
+    base_url: str | None = Field(None, max_length=500)
+    json_mode: bool = True
+    api_key: str | None = Field(None, max_length=500)  # write-only; empty keeps the saved key
+
+
+def _ai_draft(body: AIBody) -> "ai_provider.LLMConfig":
+    try:
+        return ai_provider.draft(body.provider, body.model, body.base_url, body.json_mode, body.api_key)
+    except ai_provider.ConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/ai")
+def ai_get(_: str = User) -> dict:
+    return ai_provider.public()
+
+
+@router.put("/ai")
+def ai_put(body: AIBody, user: str = User) -> dict:
+    cfg = _ai_draft(body)
+    try:
+        out = ai_provider.save(cfg, new_key=bool((body.api_key or "").strip()))
+    except ai_provider.ConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    _health_cache["data"] = None
+    bus.publish("settings", {"ai": f"{out['provider']} · {out['model']}", "by": user})
+    return out
+
+
+@router.post("/ai/models")
+async def ai_models(body: AIBody, _: str = User) -> dict:
+    cfg = _ai_draft(body)
+    try:
+        return {"models": await run_in_threadpool(ai_provider.list_models, cfg)}
+    except ai_provider.ConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.post("/ai/test")
+async def ai_test(body: AIBody, _: str = User) -> dict:
+    cfg = _ai_draft(body)
+    try:
+        return await run_in_threadpool(ai_provider.test, cfg)
+    except ai_provider.ConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.delete("/ai/key/{provider}")
+def ai_forget_key(provider: Literal["mistral", "anthropic", "openai"], _: str = User) -> dict:
+    _health_cache["data"] = None
+    return ai_provider.forget_key(provider)
+
+
+@router.post("/ai/reset")
+def ai_reset(_: str = User) -> dict:
+    _health_cache["data"] = None
+    return ai_provider.reset_to_env()
 
 
 # --------------------------------------------------------------------------- telegram
@@ -719,9 +829,11 @@ def _check_health() -> dict:
         }
     except Exception as exc:
         out["webhook"] = {"ok": False, "error": str(exc)[:200]}
+    cfg = ai_provider.current()
     out["llm"] = {
-        "provider": settings.llm_provider,
-        "model": settings.openai_model if settings.llm_provider == "openai" else settings.claude_model,
+        "provider": ai_provider.PROVIDERS[cfg.provider]["label"],
+        "model": cfg.model,
+        "ok": bool(cfg.model) and (bool(cfg.api_key) or cfg.provider == "anthropic"),
     }
     return out
 

@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Eye, FlaskConical, Monitor, Moon, RefreshCw, Sun, XCircle, Zap } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Bot, Cable, CheckCircle2, Cpu, Eye, FlaskConical, Monitor, Moon, RefreshCw, ShieldCheck, SlidersHorizontal, Sun, XCircle, Zap } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app/EventList";
 import { SecurityCard } from "@/components/app/SecurityCard";
 import { TelegramCard } from "@/components/app/TelegramCard";
 import { AssistantCard } from "@/components/app/AssistantCard";
+import { AIProviderCard } from "@/components/app/AIProviderCard";
+import { ReplyTimingCard } from "@/components/app/ReplyTimingCard";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/misc";
@@ -18,29 +20,132 @@ import { cn } from "@/lib/utils";
 
 const MODES: { value: Mode; title: string; body: string; icon: typeof Zap; tone: string }[] = [
   { value: "auto", title: "Auto-reply", icon: Zap, tone: "text-good bg-good/12",
-    body: "The agent replies and hides spam on its own. Escalations come to your inbox." },
+    body: "Replies and hides spam on its own. Anything it is unsure about comes to you." },
   { value: "review", title: "Review first", icon: Eye, tone: "text-violet bg-violet/12",
-    body: "The agent writes drafts. Nothing is posted until you approve it in the inbox." },
+    body: "Writes drafts. Nothing is sent until you approve it." },
   { value: "dry_run", title: "Dry run", icon: FlaskConical, tone: "text-ink-2 bg-active",
-    body: "The agent decides but never posts. Use it to watch behaviour safely." },
+    body: "Decides but never sends. Watch its behaviour safely." },
 ];
 
 const DAY = 86400;
 
+const TABS = [
+  { id: "general", label: "General", icon: SlidersHorizontal },
+  { id: "ai", label: "AI model", icon: Cpu },
+  { id: "assistant", label: "Assistant", icon: Bot },
+  { id: "connections", label: "Connections", icon: Cable },
+  { id: "security", label: "Security", icon: ShieldCheck },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
+
+function initialTab(): TabId {
+  const h = window.location.hash.slice(1);
+  return (TABS.find((t) => t.id === h)?.id ?? "general") as TabId;
+}
+
 export function SettingsPage() {
-  const qc = useQueryClient();
+  const [tab, setTab] = useState<TabId>(initialTab);
+  useEffect(() => {
+    const follow = () => setTab(initialTab());
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, []);
+  const choose = (id: TabId) => {
+    setTab(id);
+    window.history.replaceState(null, "", `#${id}`);
+  };
+
+  return (
+    <div className="pb-12">
+      <PageHeader title="Settings" subtitle="How the agent behaves, which AI it uses, and its connections." />
+      <div className="flex flex-col gap-5 px-4 lg:flex-row lg:px-8">
+        <nav aria-label="Settings sections"
+          className="-mx-1 flex shrink-0 gap-1 overflow-x-auto px-1 lg:sticky lg:top-4 lg:mx-0 lg:w-44 lg:flex-col lg:self-start lg:px-0">
+          {TABS.map((t) => (
+            <button key={t.id} onClick={() => choose(t.id)} aria-current={tab === t.id ? "page" : undefined}
+              className={cn("flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm transition-colors",
+                tab === t.id ? "bg-active font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink")}>
+              <t.icon className="size-4" />{t.label}
+            </button>
+          ))}
+        </nav>
+        <div className="min-w-0 max-w-3xl flex-1 space-y-5">
+          {tab === "general" && <GeneralTab />}
+          {tab === "ai" && <AIProviderCard />}
+          {tab === "assistant" && <><ReplyTimingCard /><AssistantCard /></>}
+          {tab === "connections" && <><HealthCard /><TelegramCard /></>}
+          {tab === "security" && <SecurityCard />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GeneralTab() {
   const settings = useQuery(settingsQuery);
-  const health = useQuery(healthQuery);
   const setMode = useSetMode();
   const { pref, setPref } = useTheme();
-  const [checking, setChecking] = useState(false);
   const mode = settings.data?.mode;
+  const current = MODES.find((m) => m.value === mode);
+
+  return (
+    <Card>
+      <div className="divide-y divide-line">
+        <SettingRow title="Agent mode" hint={current?.body ?? "Takes effect on the next message."}>
+          <div role="radiogroup" aria-label="Agent mode" className="inline-flex gap-0.5 rounded-lg border border-line bg-panel-2 p-0.5">
+            {MODES.map((m) => {
+              const active = mode === m.value;
+              return (
+                <button key={m.value} role="radio" aria-checked={active} disabled={setMode.isPending}
+                  onClick={() => !active && setMode.mutate(m.value)}
+                  className={cn("inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition-colors",
+                    active ? "bg-panel text-ink shadow-card" : "text-ink-3 hover:text-ink")}>
+                  <m.icon className={cn("size-3.5", active && m.tone.split(" ")[0])} />{m.title}
+                </button>
+              );
+            })}
+          </div>
+        </SettingRow>
+        <SettingRow title="Theme" hint="Saved in this browser.">
+          <Segmented<ThemePref> label="Theme" value={pref} onChange={setPref}
+            options={[
+              { value: "dark", label: <><Moon className="size-4" />Dark</> },
+              { value: "light", label: <><Sun className="size-4" />Light</> },
+              { value: "system", label: <><Monitor className="size-4" />System</> },
+            ]} />
+        </SettingRow>
+        <SettingRow title="Page ID" hint="The Facebook Page this agent answers for.">
+          <span className="font-mono text-sm text-ink-2">{settings.data?.page_id ?? "…"}</span>
+        </SettingRow>
+        <SettingRow title="Message history" hint="Older messages are deleted automatically.">
+          <span className="text-sm text-ink-2">{settings.data ? `${settings.data.retention_days} days` : "…"}</span>
+        </SettingRow>
+      </div>
+    </Card>
+  );
+}
+
+function SettingRow({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-sm font-medium">{title}</p>
+        {hint && <p className="mt-0.5 text-xs text-ink-3">{hint}</p>}
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  );
+}
+
+function HealthCard() {
+  const qc = useQueryClient();
+  const health = useQuery(healthQuery);
+  const [checking, setChecking] = useState(false);
 
   async function recheck() {
     setChecking(true);
     try {
-      const h = await api.health(true);
-      qc.setQueryData(keys.health, h);
+      qc.setQueryData(keys.health, await api.health(true));
       toast.success("Connection checked");
     } catch (e) {
       toast.error((e as Error).message);
@@ -50,72 +155,16 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="pb-12">
-      <PageHeader title="Settings" subtitle="How the agent behaves, and whether its connection to Facebook is healthy." />
-      <div className="space-y-6 px-4 lg:px-8">
-        <Card>
-          <CardHeader title="Agent mode" subtitle="Takes effect on the next message. Everyone signed in sees the change." />
-          <div className="grid gap-3 p-5 md:grid-cols-3" role="radiogroup" aria-label="Agent mode">
-            {MODES.map((m) => {
-              const active = mode === m.value;
-              return (
-                <button key={m.value} role="radio" aria-checked={active} disabled={setMode.isPending}
-                  onClick={() => !active && setMode.mutate(m.value)}
-                  className={cn("relative rounded-xl border p-4 text-left transition-[border-color,box-shadow,background-color]",
-                    active ? "border-accent bg-accent-soft shadow-[0_0_0_3px_var(--accent-soft)]" : "border-line hover:border-line-strong hover:bg-hover")}>
-                  <div className="flex items-center justify-between">
-                    <span className={cn("grid size-8 place-items-center rounded-lg", m.tone)}><m.icon className="size-4" /></span>
-                    <span className={cn("grid size-4 place-items-center rounded-full border", active ? "border-accent" : "border-line-strong")}>
-                      {active && <span className="size-2 rounded-full bg-accent" />}
-                    </span>
-                  </div>
-                  <p className="mt-3 text-sm font-semibold">{m.title}</p>
-                  <p className="mt-1 text-xs leading-relaxed text-ink-3">{m.body}</p>
-                </button>
-              );
-            })}
-          </div>
-        </Card>
-
-        <Card>
-          <CardHeader title="Connection health"
-            subtitle={health.data ? `Checked ${fullTime(health.data.checked_at)}` : "Checking…"}
-            right={<Button size="sm" onClick={recheck} loading={checking} icon={<RefreshCw />}>Re-check</Button>} />
-          {!health.data ? (
-            <div className="space-y-3 p-5"><Skeleton className="h-5 w-1/2" /><Skeleton className="h-5 w-2/3" /><Skeleton className="h-5 w-1/3" /></div>
-          ) : (
-            <HealthRows h={health.data} />
-          )}
-        </Card>
-
-        <AssistantCard />
-        <TelegramCard />
-        <SecurityCard />
-
-        <div className="grid gap-6 lg:grid-cols-2">
-          <Card>
-            <CardHeader title="Appearance" subtitle="Saved in this browser" />
-            <div className="p-5">
-              <Segmented<ThemePref> label="Theme" value={pref} onChange={setPref} className="w-full"
-                options={[
-                  { value: "dark", label: <><Moon className="size-4" />Dark</> },
-                  { value: "light", label: <><Sun className="size-4" />Light</> },
-                  { value: "system", label: <><Monitor className="size-4" />System</> },
-                ]} />
-            </div>
-          </Card>
-          <Card>
-            <CardHeader title="Data" />
-            {settings.data ? (
-              <dl className="grid gap-4 p-5 text-sm sm:grid-cols-2">
-                <div><dt className="text-xs text-ink-3">Page ID</dt><dd className="mt-1 font-mono text-ink-2">{settings.data.page_id}</dd></div>
-                <div><dt className="text-xs text-ink-3">Message history kept for</dt><dd className="mt-1 text-ink-2">{settings.data.retention_days} days, then deleted</dd></div>
-              </dl>
-            ) : <div className="p-5"><Skeleton className="h-10" /></div>}
-          </Card>
-        </div>
-      </div>
-    </div>
+    <Card>
+      <CardHeader title="Connection health"
+        subtitle={health.data ? `Checked ${fullTime(health.data.checked_at)}` : "Checking…"}
+        right={<Button size="sm" onClick={recheck} loading={checking} icon={<RefreshCw />}>Re-check</Button>} />
+      {!health.data ? (
+        <div className="space-y-3 p-5"><Skeleton className="h-5 w-1/2" /><Skeleton className="h-5 w-2/3" /></div>
+      ) : (
+        <HealthRows h={health.data} />
+      )}
+    </Card>
   );
 }
 
@@ -144,7 +193,8 @@ function HealthRows({ h }: { h: Health }) {
             <span className="block text-ink-3">This checks the registration with Meta, not whether the address is reachable right now.</span>
           </>
         )} />
-      <Row ok label="Language model" detail={<>{h.llm.provider} · {h.llm.model}</>} />
+      <Row ok={h.llm.ok ?? true} label="AI model" detail={<>{h.llm.provider} · {h.llm.model || "no model chosen"}
+        {h.llm.ok === false && <span className="block text-critical">No API key saved. Add one under Settings → AI model.</span>}</>} />
     </dl>
   );
 }

@@ -139,6 +139,13 @@ def send_message(recipient_psid: str, text: str) -> dict:
     )
 
 
+def sender_action(recipient_psid: str, action: str) -> dict:
+    """Show "seen" or "typing..." in Messenger. Sent on its own, without a message."""
+    if action not in ("mark_seen", "typing_on", "typing_off"):
+        raise ValueError(action)
+    return _post("me/messages", {"recipient": json.dumps({"id": recipient_psid}), "sender_action": action})
+
+
 def reply_to_comment(comment_id: str, text: str) -> dict:
     return _post(f"{comment_id}/comments", {"message": text})
 

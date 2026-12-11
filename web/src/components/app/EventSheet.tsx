@@ -221,7 +221,7 @@ function Exchange({ ev, now, faded }: { ev: AgentEvent; now: number; faded?: boo
   );
 }
 
-export function Bubble({ side, tone = "sent", meta, children }: { side: "left" | "right"; tone?: "sent" | "draft"; meta?: string; children: ReactNode }) {
+export function Bubble({ side, tone = "sent", meta, children }: { side: "left" | "right"; tone?: "sent" | "draft"; meta?: ReactNode; children: ReactNode }) {
   return (
     <div className={cn("flex flex-col", side === "right" ? "items-end" : "items-start")}>
       <div className={cn(

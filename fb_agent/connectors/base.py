@@ -34,6 +34,8 @@ class Connector(Protocol):
         """Answer a stored event: a direct message back, or a public comment reply."""
         ...
 
+    # Optional: def signal(self, item: dict, action: str) -> None  ("mark_seen" / "typing_on")
+
     def hide(self, item: dict) -> None:
         """Hide a comment (reversible). Raises UnsupportedAction for direct messages."""
         ...

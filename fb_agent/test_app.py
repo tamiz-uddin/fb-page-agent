@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import time
 import os
 import tempfile
 
@@ -66,6 +67,7 @@ def client(monkeypatch):
     auth._failures.clear()
     with TestClient(app_module.app) as c:
         db.clear_all()
+        db.set_setting("reply_timing", json.dumps({"enabled": False}))  # instant replies unless a test turns it on
         yield c
 
 
@@ -75,6 +77,7 @@ def calls(monkeypatch):
     monkeypatch.setattr(facebook_connector, "send_message", lambda *a: recorded.append(("send", *a)))
     monkeypatch.setattr(facebook_connector, "reply_to_comment", lambda *a: recorded.append(("reply", *a)))
     monkeypatch.setattr(facebook_connector, "hide_comment", lambda *a: recorded.append(("hide", *a)))
+    monkeypatch.setattr(facebook_connector, "sender_action", lambda *a: recorded.append(("action", *a)))
     return recorded
 
 
@@ -797,3 +800,134 @@ def test_prompt_keeps_honesty_and_scope():
     assert "AS the owner" in personal and "never deny being an AI" in personal and "How can I help you" in personal
     assert "Never commit the owner" in personal and "<about_the_owner>" in personal and "Emotions first" not in personal
     assert '"Me" lines are the owner' in personal and "{" not in personal.split("<about_the_owner>")[0][-5:]
+
+
+def test_ai_provider_settings_api(client):
+    import ai_provider
+
+    _login(client)
+    assert client.get("/api/ai").json()["source"] == ".env"
+    r = client.put("/api/ai", json={"provider": "mistral", "model": "m-1", "api_key": "placeholder-key-9"})
+    assert r.status_code == 200 and r.json()["has_key"] and "placeholder-key-9" not in r.text
+    got = client.get("/api/ai")
+    assert got.json()["provider"] == "mistral" and "placeholder-key-9" not in got.text
+    assert client.get("/api/settings").json()["llm_model"] == "m-1"
+    bad = client.put("/api/ai", json={"provider": "mistral", "model": "m-1", "base_url": "https://other.example.test/v1"})
+    assert bad.status_code == 400 and "key" in bad.json()["detail"]
+    assert client.put("/api/ai", json={"provider": "openai", "model": "x", "base_url": "http://example.test",
+                                       "api_key": "k"}).status_code == 400
+    assert client.post("/api/ai/reset").json()["source"] == ".env"
+    client.delete("/api/ai/key/mistral")
+    ai_provider._invalidate()
+
+
+# ----------------------------------------------------------------------- natural reply timing
+
+
+def test_timing_plan_is_human_shaped():
+    import random
+
+    import timing
+
+    cfg = {**timing.DEFAULTS, "busy_chance": 0.0}
+    now = 1_000_000.0
+    calm = timing.plan("kemon acho?", "bhalo, tui?", "happy", None, now, cfg, random.Random(1))
+    assert now < calm["seen_at"] <= calm["typing_at"] < calm["send_at"]
+    assert cfg["min_seconds"] <= calm["send_at"] - now <= cfg["max_seconds"]
+    long_reply = timing.plan("kemon acho?", "x" * 400, "happy", None, now, cfg, random.Random(1))
+    assert long_reply["send_at"] > calm["send_at"]  # more to type, later
+    upset = timing.plan("kemon acho?", "x" * 400, "angry", None, now, cfg, random.Random(1))
+    assert upset["send_at"] < long_reply["send_at"]  # upset people get a quicker answer
+    live = timing.plan("kemon acho?", "x" * 400, "happy", now - 30, now, cfg, random.Random(1))
+    assert live["send_at"] < long_reply["send_at"]  # an active chat is quicker
+    capped = timing.plan("x" * 3000, "x" * 3000, "neutral", None, now, {**cfg, "max_seconds": 60}, random.Random(1))
+    assert capped["send_at"] - now == 60
+    off = timing.plan("hi", "hello", cfg=({**cfg, "enabled": False}), now=now)
+    assert off["send_at"] == now
+
+
+def test_timing_sleep_hours():
+    import datetime
+
+    import timing
+
+    cfg = {**timing.DEFAULTS, "sleep_enabled": True, "sleep_start": "23:00", "sleep_end": "07:00"}
+    night = datetime.datetime(2026, 12, 11, 2, 30).timestamp()
+    wake = timing.sleep_until(night, cfg)
+    assert datetime.datetime.fromtimestamp(wake).hour == 7
+    p = timing.plan("hi", "hello", now=night, cfg=cfg)
+    assert p["send_at"] >= wake and p["seen_at"] == p["typing_at"]  # not even "seen" until morning
+    assert timing.sleep_until(datetime.datetime(2026, 12, 11, 12, 0).timestamp(), cfg) is None
+
+
+def test_waiting_reply_goes_out_later_with_seen_and_typing(client, monkeypatch, calls):
+    _login(client)
+    client.put("/api/settings", json={"mode": "auto"})
+    assert client.put("/api/timing", json={"enabled": True, "busy_chance": 0}).json()["enabled"] is True
+    _decision(monkeypatch, Decision(action="reply", reply="Amra 10am-8pm khola", reason="hours", follow_up=True))
+    _post(client, _msg())
+    [ev] = db.list_events()
+    assert ev["status"] == db.WAITING and ev["send_at"] > time.time() and calls == []  # not instantly
+
+    sig = app_module._signals[ev["id"]]
+    for action, at in (("mark_seen", sig["seen_at"]), ("typing_on", sig["typing_at"])):
+        for e, a in app_module._signals_due(at + 0.01):
+            app_module._signal(e, a)
+    assert ("action", "999", "mark_seen") in calls and ("action", "999", "typing_on") in calls
+
+    [due] = db.claim_due_replies(ev["send_at"] + 1)
+    out = app_module.deliver(due)
+    assert out["status"] == db.FOLLOW_UP and ("send", "999", "Amra 10am-8pm khola") in calls
+    assert db.claim_due_replies(time.time() + 99999) == []
+
+
+def test_quick_messages_are_answered_together(client, monkeypatch, calls):
+    _login(client)
+    client.put("/api/settings", json={"mode": "auto"})
+    client.put("/api/timing", json={"enabled": True})
+    seen = []
+
+    def fake_decide(*a, **k):
+        seen.append(k["context"])
+        return Decision(action="reply", reply="bhalo, tui?", reason="chat")
+
+    monkeypatch.setattr(app_module, "decide", fake_decide)
+    _post(client, _msg(mid="b1", text="hey"))
+    _post(client, _msg(mid="b2", text="kemon achis?"))
+    first, second = sorted(db.list_events(), key=lambda e: e["id"])
+    assert first["status"] == db.MERGED and second["status"] == db.WAITING
+    assert "Customer: hey" in seen[-1]  # the second decision saw the whole burst
+    assert [e["id"] for e in db.claim_due_replies(time.time() + 99999)] == [second["id"]]
+
+
+def test_owner_can_send_now_or_hold_a_waiting_reply(client, monkeypatch, calls):
+    _login(client)
+    client.put("/api/settings", json={"mode": "auto"})
+    client.put("/api/timing", json={"enabled": True, "combine": False})
+    _decision(monkeypatch, Decision(action="reply", reply="Hello!", reason="hi"))
+    _post(client, _msg(mid="w1", sender="1"))
+    _post(client, _msg(mid="w2", sender="2"))
+    a, b = sorted(db.list_events(), key=lambda e: e["id"])
+    assert client.post(f"/api/events/{a['id']}/approve").json()["status"] == db.SENT  # send now
+    assert ("send", "1", "Hello!") in calls
+    assert client.post(f"/api/events/{b['id']}/hold").json()["status"] == db.DRAFT
+    assert client.post(f"/api/events/{b['id']}/hold").status_code == 409
+    assert db.claim_due_replies(time.time() + 99999) == []  # neither goes out again
+
+
+def test_mode_change_holds_waiting_reply(client, monkeypatch, calls):
+    _login(client)
+    client.put("/api/settings", json={"mode": "auto"})
+    client.put("/api/timing", json={"enabled": True})
+    _decision(monkeypatch, Decision(action="reply", reply="Hello!", reason="hi"))
+    _post(client, _msg())
+    client.put("/api/settings", json={"mode": "review"})
+    [due] = db.claim_due_replies(time.time() + 99999)
+    assert app_module.deliver(due)["status"] == db.DRAFT and not [c for c in calls if c[0] == "send"]
+
+
+def test_interrupted_send_is_never_repeated(client):
+    ev = db.insert_event(platform="facebook", channel="dm", external_id="x1", sender_id="9", text="hi",
+                         status=db.SENDING, reply="Hello", action="reply")
+    assert db.release_stuck_sending() == 1
+    assert db.get_event(ev["id"])["status"] == db.ERROR

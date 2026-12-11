@@ -1,6 +1,6 @@
 """Facebook Page: Messenger conversations and comments on the Page's posts."""
 from config import settings
-from fb_client import hide_comment, reply_to_comment, send_message
+from fb_client import hide_comment, reply_to_comment, send_message, sender_action
 
 from .base import Incoming, UnsupportedAction
 
@@ -59,6 +59,11 @@ class FacebookConnector:
             send_message(item["sender_id"], text)
         else:
             reply_to_comment(item["external_id"], text)
+
+    def signal(self, item: dict, action: str) -> None:
+        """Seen / typing indicators. Direct messages only; comments have none."""
+        if item["channel"] == "dm" and item.get("sender_id"):
+            sender_action(item["sender_id"], action)
 
     def hide(self, item: dict) -> None:
         if item["channel"] != "comment":

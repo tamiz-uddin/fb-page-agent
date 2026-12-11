@@ -34,22 +34,31 @@ _lock = threading.Lock()
 _last_step: int | None = None  # last accepted TOTP time step: a code works once
 
 
-def _fernet() -> Fernet:
-    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=b"page-agent/settings/v1", info=b"totp").derive(
+def _fernet(purpose: bytes = b"totp") -> Fernet:
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=b"page-agent/settings/v1", info=purpose).derive(
         settings.session_secret.encode()
     )
     return Fernet(base64.urlsafe_b64encode(key))
 
 
-def _encrypt(value: str) -> str:
-    return _fernet().encrypt(value.encode()).decode()
+def _encrypt(value: str, purpose: bytes = b"totp") -> str:
+    return _fernet(purpose).encrypt(value.encode()).decode()
 
 
-def _decrypt(value: str) -> str | None:
+def _decrypt(value: str, purpose: bytes = b"totp") -> str | None:
     try:
-        return _fernet().decrypt(value.encode()).decode()
+        return _fernet(purpose).decrypt(value.encode()).decode()
     except InvalidToken:
         return None
+
+
+def encrypt_secret(value: str) -> str:
+    """Encrypt a stored credential (API keys saved from the dashboard)."""
+    return _encrypt(value, b"api-keys")
+
+
+def decrypt_secret(value: str) -> str | None:
+    return _decrypt(value, b"api-keys")
 
 
 def _hash_code(code: str) -> str:

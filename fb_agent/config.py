@@ -31,23 +31,31 @@ class Settings:
         self.dry_run = os.environ.get("DRY_RUN", "true").lower() != "false"
         self.knowledge_file = os.environ.get("KNOWLEDGE_FILE", "knowledge.md")
 
-        # LLM provider: "anthropic" (Claude) or "openai" (any OpenAI-compatible API)
+        # LLM provider: "anthropic" (Claude), "mistral" (Mistral API) or "openai" (any OpenAI-compatible API)
         self.llm_provider = os.environ.get("LLM_PROVIDER", "anthropic").strip().lower()
-        if self.llm_provider not in ("anthropic", "openai"):
-            raise RuntimeError("LLM_PROVIDER must be 'anthropic' or 'openai'")
+        if self.llm_provider not in ("anthropic", "openai", "mistral"):
+            raise RuntimeError("LLM_PROVIDER must be 'anthropic', 'openai' or 'mistral'")
+        # Mistral's chat completions API is reached through the same OpenAI-compatible client.
+        self.openai_compatible = self.llm_provider in ("openai", "mistral")
 
         # Claude (credentials come from ANTHROPIC_API_KEY or `ant auth login`)
         self.claude_model = os.environ.get("CLAUDE_MODEL", "claude-opus-5-5")
 
-        # OpenAI-compatible
-        if self.llm_provider == "openai":
-            self.openai_api_key = _required("OPENAI_API_KEY")
-            self.openai_model = _required("OPENAI_MODEL")
+        # OpenAI-compatible (also used for Mistral, with its own key, model and URL)
+        if self.llm_provider == "mistral":
+            self.openai_api_key = _required("MISTRAL_API_KEY")
+            self.openai_model = _required("MISTRAL_MODEL")
+            # api.eu.mistral.ai keeps processing in the EU/EFTA (costs more); api.us.mistral.ai in the US.
+            self.openai_base_url = os.environ.get("MISTRAL_BASE_URL", "").strip() or "https://api.mistral.ai/v1"
         else:
-            self.openai_api_key = os.environ.get("OPENAI_API_KEY", "")
-            self.openai_model = os.environ.get("OPENAI_MODEL", "")
-        # Empty = https://api.openai.com/v1. Otherwise the provider's base URL.
-        self.openai_base_url = os.environ.get("OPENAI_BASE_URL", "").strip()
+            if self.llm_provider == "openai":
+                self.openai_api_key = _required("OPENAI_API_KEY")
+                self.openai_model = _required("OPENAI_MODEL")
+            else:
+                self.openai_api_key = os.environ.get("OPENAI_API_KEY", "")
+                self.openai_model = os.environ.get("OPENAI_MODEL", "")
+            # Empty = https://api.openai.com/v1. Otherwise the provider's base URL.
+            self.openai_base_url = os.environ.get("OPENAI_BASE_URL", "").strip()
         # Sends response_format={"type": "json_object"}; set false if the provider rejects it.
         self.openai_json_mode = os.environ.get("OPENAI_JSON_MODE", "true").lower() != "false"
 
