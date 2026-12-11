@@ -1019,3 +1019,12 @@ def test_image_proxy_only_fetches_facebook_hosts(client):
     _login(client)
     assert client.get("/api/page/image", params={"url": "https://evil.example.test/x.jpg"}).status_code == 404
     assert client.get("/api/page/image", params={"url": "http://scontent.xx.fbcdn.net/x.jpg"}).status_code == 404
+
+
+@pytest.mark.parametrize("kind", ["USER", "SYSTEM_USER"])
+def test_page_token_derived_from_user_tokens(monkeypatch, kind):
+    fbc = fb_client_module
+    monkeypatch.setattr(fbc, "_page_token", None)
+    monkeypatch.setattr(fbc, "inspect_token", lambda t: {"is_valid": True, "type": kind, "expires_at": 0})
+    monkeypatch.setattr(fbc, "_get", lambda path, token, params=None: {"access_token": "derived-page", "name": "P"})
+    assert fbc.page_token() == "derived-page"

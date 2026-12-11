@@ -54,18 +54,19 @@ def page_token() -> str:
             if info.get("profile_id") != settings.page_id:
                 raise RuntimeError("FB_PAGE_ACCESS_TOKEN belongs to a different Page than FB_PAGE_ID")
             _page_token = configured
-        elif info.get("type") == "USER":
+        elif info.get("type") in ("USER", "SYSTEM_USER"):
             data = _get(settings.page_id, configured, {"fields": "access_token,name"})
             if "access_token" not in data:
                 raise RuntimeError("This user cannot manage FB_PAGE_ID, or pages_show_list is missing")
             _page_token = data["access_token"]
             exp = info.get("expires_at")
-            log.warning(
-                "Using a User token: Page token for '%s' derived in memory. It stops working when the "
-                "User token expires (%s). Store a long-lived Page token for production.",
-                data.get("name"),
-                datetime.datetime.fromtimestamp(exp) if exp else "never",
-            )
+            if info.get("type") == "USER":
+                log.warning(
+                    "Using a User token: Page token for '%s' derived in memory. It stops working when the "
+                    "User token expires (%s). Store a long-lived Page token for production.",
+                    data.get("name"),
+                    datetime.datetime.fromtimestamp(exp) if exp else "never",
+                )
         else:
             raise RuntimeError(f"Unsupported token type: {info.get('type')}")
         return _page_token
