@@ -20,7 +20,9 @@ import db
 import fb_client
 import autonomy
 import insights
+import legal
 import memory
+import page_control
 import profiles
 import security
 import studio
@@ -33,9 +35,6 @@ from config import settings
 
 router = APIRouter(prefix="/api")
 User = Depends(auth.require_user)
-
-
-# --------------------------------------------------------------------------- auth
 
 
 class LoginBody(BaseModel):
@@ -76,9 +75,6 @@ def logout(request: Request) -> dict:
 @router.get("/me")
 def me(user: str = User) -> dict:
     return {"user": user}
-
-
-# --------------------------------------------------------------------------- two-step sign-in
 
 
 class CodeBody(BaseModel):
@@ -130,9 +126,6 @@ def two_factor_disable(body: CodeBody, request: Request, _: str = User) -> dict:
 def recovery_codes(body: CodeBody, request: Request, _: str = User) -> dict:
     _require_code(request, body.code)
     return {"recovery_codes": security.regenerate_recovery_codes()}
-
-
-# --------------------------------------------------------------------------- events
 
 
 @router.get("/events")
@@ -254,9 +247,6 @@ def stats(_: str = User) -> dict:
     return db.stats()
 
 
-# --------------------------------------------------------------------------- live stream
-
-
 @router.get("/stream")
 async def stream(request: Request, _: str = User):
     queue = bus.subscribe()
@@ -280,9 +270,6 @@ async def stream(request: Request, _: str = User):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
-
-
-# --------------------------------------------------------------------------- settings & knowledge
 
 
 class SettingsBody(BaseModel):
@@ -330,7 +317,123 @@ def put_knowledge(body: KnowledgeBody, _: str = User) -> dict:
     return {"content": body.content, "updated_at": path.stat().st_mtime}
 
 
-# --------------------------------------------------------------------------- reply timing
+async def _page(fn, *args):
+    from fb_client import GraphError
+
+    try:
+        return await run_in_threadpool(fn, *args)
+    except page_control.ControlError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except GraphError as exc:
+        raise HTTPException(status_code=502, detail=f"Facebook: {exc}") from None
+
+
+class ProfileBody(BaseModel):
+    about: str | None = Field(None, max_length=100)
+    description: str | None = Field(None, max_length=5000)
+    phone: str | None = Field(None, max_length=40)
+    website: str | None = Field(None, max_length=500)
+    emails: list[str] | None = Field(None, max_length=5)
+    hours: dict[str, str] | None = None
+
+
+class TextBody(BaseModel):
+    message: str = Field(min_length=1, max_length=8000)
+
+
+class HiddenBody(BaseModel):
+    hidden: bool
+
+
+@router.get("/page/profile")
+async def page_profile(_: str = User) -> dict:
+    return await _page(page_control.profile)
+
+
+@router.patch("/page/profile")
+async def page_profile_update(body: ProfileBody, _: str = User) -> dict:
+    return await _page(page_control.update_profile, body.model_dump(exclude_none=True))
+
+
+@router.get("/page/posts")
+async def page_posts(after: str | None = Query(None, max_length=200), _: str = User) -> dict:
+    return await _page(page_control.posts, after)
+
+
+@router.get("/page/scheduled")
+async def page_scheduled(_: str = User) -> list:
+    return await _page(page_control.scheduled_posts)
+
+
+@router.patch("/page/posts/{post_id}")
+async def page_post_edit(post_id: str, body: TextBody, _: str = User) -> dict:
+    return await _page(page_control.edit_post, post_id, body.message)
+
+
+@router.delete("/page/posts/{post_id}")
+async def page_post_delete(post_id: str, _: str = User) -> dict:
+    await _page(page_control.delete_post, post_id)
+    return {"ok": True}
+
+
+@router.get("/page/posts/{post_id}/insights")
+async def page_post_insights(post_id: str, _: str = User) -> dict:
+    return await _page(page_control.post_insights, post_id)
+
+
+@router.get("/page/posts/{post_id}/comments")
+async def page_comments(post_id: str, after: str | None = Query(None, max_length=200), _: str = User) -> dict:
+    return await _page(page_control.comments, post_id, after)
+
+
+@router.post("/page/comments/{comment_id}/reply")
+async def page_comment_reply(comment_id: str, body: TextBody, _: str = User) -> dict:
+    return await _page(page_control.reply_comment, comment_id, body.message)
+
+
+@router.post("/page/comments/{comment_id}/hidden")
+async def page_comment_hide(comment_id: str, body: HiddenBody, _: str = User) -> dict:
+    await _page(page_control.hide_comment, comment_id, body.hidden)
+    return {"ok": True, "hidden": body.hidden}
+
+
+@router.delete("/page/comments/{comment_id}")
+async def page_comment_delete(comment_id: str, _: str = User) -> dict:
+    await _page(page_control.delete_comment, comment_id)
+    return {"ok": True}
+
+
+@router.get("/page/insights")
+async def page_insights(days: int = Query(28, ge=7, le=90), _: str = User) -> dict:
+    return await _page(page_control.insights, days)
+
+
+@router.get("/page/image")
+def page_image(url: str = Query(max_length=2000), _: str = User):
+    from fastapi.responses import Response
+
+    result = profiles.fetch_image(url)
+    if not result:
+        raise HTTPException(status_code=404, detail="No picture")
+    content, ctype = result
+    return Response(content, media_type=ctype, headers={"Cache-Control": "private, max-age=3600"})
+
+
+class LegalBody(BaseModel):
+    operator_name: str | None = Field(None, max_length=200)
+    contact_email: str | None = Field(None, max_length=200, pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    country: str | None = Field(None, max_length=100)
+
+
+@router.get("/legal")
+def legal_get(_: str = User) -> dict:
+    return legal.details() | {"ready": legal.ready()}
+
+
+@router.put("/legal")
+def legal_put(body: LegalBody, _: str = User) -> dict:
+    legal.save(body.model_dump(exclude_none=True))
+    return legal.details() | {"ready": legal.ready()}
 
 
 class TimingBody(BaseModel):
@@ -356,9 +459,6 @@ def timing_put(body: TimingBody, _: str = User) -> dict:
         return timing.save(body.model_dump(exclude_none=True))
     except ValueError:
         raise HTTPException(status_code=400, detail="Use 24-hour times like 01:00") from None
-
-
-# --------------------------------------------------------------------------- AI provider
 
 
 class AIBody(BaseModel):
@@ -423,9 +523,6 @@ def ai_reset(_: str = User) -> dict:
     return ai_provider.reset_to_env()
 
 
-# --------------------------------------------------------------------------- telegram
-
-
 def _telegram_or_400() -> None:
     if not telegram_bot.enabled():
         raise HTTPException(status_code=400, detail="Set TELEGRAM_BOT_TOKEN in .env and restart first")
@@ -459,9 +556,6 @@ def telegram_test(_: str = User) -> dict:
 def telegram_disconnect(_: str = User) -> dict:
     telegram_bot.disconnect()
     return telegram_bot.status()
-
-
-# --------------------------------------------------------------------------- voice
 
 
 def _llm_failure(exc: Exception) -> HTTPException:
@@ -519,9 +613,6 @@ class TrainingBody(BaseModel):
 @router.put("/training")
 def put_training(body: TrainingBody, _: str = User) -> dict:
     return training.save(body.model_dump(exclude_none=True))
-
-
-# --------------------------------------------------------------------------- people
 
 
 @router.get("/people")
@@ -603,9 +694,6 @@ def export_person(contact_id: int, _: str = User) -> dict:
             "messages": db.list_events(sender_id=c["sender_id"], platform=c["platform"], limit=200)}
 
 
-# --------------------------------------------------------------------------- autonomy & insights
-
-
 @router.get("/assistant")
 def get_assistant(_: str = User) -> dict:
     return autonomy.settings()
@@ -655,9 +743,6 @@ class KnowledgeAddBody(BaseModel):
 def add_knowledge(body: KnowledgeAddBody, _: str = User) -> dict:
     content = insights.add_to_knowledge(body.question, body.answer)
     return {"content": content, "updated_at": Path(settings.knowledge_file).stat().st_mtime}
-
-
-# --------------------------------------------------------------------------- content studio
 
 
 class BriefBody(BaseModel):
@@ -765,9 +850,6 @@ def delete_post(post_id: int, _: str = User) -> dict:
     db.delete_post(post_id)
     bus.publish("post", {"id": post_id, "deleted": True})
     return {"ok": True}
-
-
-# --------------------------------------------------------------------------- playground & health
 
 
 class Turn(BaseModel):

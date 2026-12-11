@@ -1,4 +1,4 @@
-import { Activity, AudioLines, BookOpen, ChartColumn, FlaskConical, Inbox, LayoutDashboard, Settings, SquarePen, Users } from "lucide-react";
+import { Activity, AudioLines, BookOpen, ChartColumn, Flag, FlaskConical, Inbox, LayoutDashboard, Settings, SquarePen, Users } from "lucide-react";
 import type { AppPath } from "@/router";
 
 export interface NavItem {
@@ -18,6 +18,7 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { to: "/inbox", label: "Inbox", icon: Inbox, key: "i", description: "What needs you" },
       { to: "/activity", label: "Activity", icon: Activity, key: "a", description: "Every message and comment" },
       { to: "/people", label: "People", icon: Users, key: "e", description: "Who you talk to, and what the assistant remembers" },
+      { to: "/page", label: "Page", icon: Flag, key: "f", description: "Posts, comments, profile and insights of your Page" },
       { to: "/studio", label: "Studio", icon: SquarePen, key: "c", description: "Write, approve and schedule Page posts" },
       { to: "/insights", label: "Insights", icon: ChartColumn, key: "n", description: "How things are going" },
     ],

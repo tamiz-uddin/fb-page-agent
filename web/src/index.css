@@ -8,8 +8,7 @@
 /* Theme is a class on <html>: "dark" (default) or "light". */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* ------------------------------------------------------------------ tokens
-   Surfaces step up in lightness; ink steps down in contrast. Every pair used
+/* Surfaces step up in lightness; ink steps down in contrast. Every pair used
    for text meets WCAG AA (4.5:1) on canvas and panel in both themes. */
 :root,
 .light {

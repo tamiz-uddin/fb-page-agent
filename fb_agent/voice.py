@@ -43,8 +43,6 @@ def status() -> dict:
     }
 
 
-# --------------------------------------------------------------------------- similarity
-
 _WS = re.compile(r"\s+")
 
 
@@ -99,9 +97,6 @@ def context_for(text: str, channel: str) -> str:
                  for e in examples]
         parts.append("\n\n<example_replies>\n" + "\n".join(lines) + "\n</example_replies>")
     return "".join(parts)
-
-
-# --------------------------------------------------------------------------- profile
 
 
 class VoiceProfile(BaseModel):

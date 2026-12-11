@@ -164,8 +164,6 @@ def reset_to_env() -> dict:
     return public()
 
 
-# --------------------------------------------------------------------------- clients
-
 _clients: dict[str, object] = {}
 
 
@@ -191,8 +189,6 @@ def anthropic_client(cfg: LLMConfig):
         _clients[cid] = anthropic.Anthropic(api_key=cfg.api_key) if cfg.api_key else anthropic.Anthropic()
     return _clients[cid]
 
-
-# --------------------------------------------------------------------------- checks
 
 _STATUS_HINTS = {
     401: "The API key was rejected.",

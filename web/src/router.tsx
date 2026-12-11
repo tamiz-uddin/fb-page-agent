@@ -52,6 +52,7 @@ const routes = [
     }),
   }),
   createRoute({ getParentRoute: () => rootRoute, path: "/people", component: lazyRouteComponent(() => import("@/pages/PeoplePage"), "PeoplePage") }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/page", component: lazyRouteComponent(() => import("@/pages/PagePage"), "PagePage") }),
   createRoute({ getParentRoute: () => rootRoute, path: "/studio", component: lazyRouteComponent(() => import("@/pages/StudioPage"), "StudioPage") }),
   createRoute({ getParentRoute: () => rootRoute, path: "/insights", component: lazyRouteComponent(() => import("@/pages/InsightsPage"), "InsightsPage") }),
   createRoute({ getParentRoute: () => rootRoute, path: "/training", component: lazyRouteComponent(() => import("@/pages/VoicePage"), "VoicePage") }),
@@ -73,7 +74,7 @@ declare module "@tanstack/react-router" {
 }
 
 export type AppPath =
-  | "/" | "/inbox" | "/activity" | "/people" | "/studio" | "/insights"
+  | "/" | "/inbox" | "/activity" | "/people" | "/page" | "/studio" | "/insights"
   | "/training" | "/knowledge" | "/playground" | "/settings";
 
 /** Open (or with undefined, close) a conversation without leaving the page. */

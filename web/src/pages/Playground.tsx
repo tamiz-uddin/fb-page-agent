@@ -1,6 +1,3 @@
-// Practise with the agent as if you were a customer: a back-and-forth chat
-// that is never stored or posted. Each agent turn shows how it read the
-// message (action, mood, topic, confidence, whether it would flag you).
 import { useMutation } from "@tanstack/react-query";
 import { FlaskConical, MessageCircle, MessageSquareText, RotateCcw, Send, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

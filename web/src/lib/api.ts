@@ -1,5 +1,3 @@
-// Typed client for the dashboard API (same origin, session cookie).
-
 export type Channel = "dm" | "comment";
 export type Platform = "facebook" | "instagram";
 export type Status =
@@ -176,6 +174,36 @@ export interface AppSettings {
   page_id: string;
 }
 
+export interface PageProfile {
+  id: string; name: string; username?: string; link?: string; category?: string;
+  about: string; description: string; phone: string; website: string; emails: string[];
+  hours: Record<string, string>; address: string; followers?: number; likes?: number;
+  picture?: string | null; cover?: string | null;
+}
+
+export interface PagePost {
+  id: string; message: string; created_time: string; permalink_url?: string; picture?: string | null;
+  type?: string; published: boolean; shares: number; comments: number; reactions: number;
+  scheduled_for?: number | null;
+}
+
+export interface PageComment {
+  id: string; message: string; created_time: string; from: { id?: string; name?: string };
+  is_page: boolean; hidden: boolean; can_hide: boolean; can_remove: boolean; can_reply: boolean;
+  likes: number; replies: number; parent_id?: string | null; permalink_url?: string;
+}
+
+export interface PageInsights {
+  days: number; available: boolean; note: string | null; followers?: number; likes?: number;
+  metrics: Record<string, { total: number; series: { date: string; value: number }[] }>;
+}
+
+export const pageImage = (url?: string | null) => (url ? `/api/page/image?url=${encodeURIComponent(url)}` : null);
+
+export interface LegalDetails {
+  operator_name: string; contact_email: string; country: string; updated_at?: number | null; ready: boolean;
+}
+
 export interface ReplyTiming {
   enabled: boolean;
   min_seconds: number;
@@ -313,6 +341,22 @@ export const api = {
   resolve: (id: number) => request<AgentEvent>("POST", `/events/${id}/resolve`),
   hold: (id: number) => request<AgentEvent>("POST", `/events/${id}/hold`),
   timing: () => request<ReplyTiming>("GET", "/timing"),
+  pageProfile: () => request<PageProfile>("GET", "/page/profile"),
+  savePageProfile: (body: Partial<Pick<PageProfile, "about" | "description" | "phone" | "website" | "emails" | "hours">>) =>
+    request<PageProfile>("PATCH", "/page/profile", body),
+  pagePosts: (after?: string) => request<{ posts: PagePost[]; next: string | null }>("GET", `/page/posts${after ? `?after=${encodeURIComponent(after)}` : ""}`),
+  pageScheduled: () => request<PagePost[]>("GET", "/page/scheduled"),
+  editPagePost: (id: string, message: string) => request<{ id: string; message: string }>("PATCH", `/page/posts/${encodeURIComponent(id)}`, { message }),
+  deletePagePost: (id: string) => request<{ ok: boolean }>("DELETE", `/page/posts/${encodeURIComponent(id)}`),
+  postInsights: (id: string) => request<{ metrics: Record<string, unknown>; note: string | null }>("GET", `/page/posts/${encodeURIComponent(id)}/insights`),
+  pageComments: (postId: string, after?: string) =>
+    request<{ comments: PageComment[]; next: string | null }>("GET", `/page/posts/${encodeURIComponent(postId)}/comments${after ? `?after=${encodeURIComponent(after)}` : ""}`),
+  replyComment: (id: string, message: string) => request<{ id: string }>("POST", `/page/comments/${encodeURIComponent(id)}/reply`, { message }),
+  hideComment: (id: string, hidden: boolean) => request<{ ok: boolean }>("POST", `/page/comments/${encodeURIComponent(id)}/hidden`, { hidden }),
+  deleteComment: (id: string) => request<{ ok: boolean }>("DELETE", `/page/comments/${encodeURIComponent(id)}`),
+  pageInsights: (days = 28) => request<PageInsights>("GET", `/page/insights?days=${days}`),
+  legal: () => request<LegalDetails>("GET", "/legal"),
+  saveLegal: (body: Partial<LegalDetails>) => request<LegalDetails>("PUT", "/legal", body),
   saveTiming: (body: Partial<ReplyTiming>) => request<ReplyTiming>("PUT", "/timing", body),
 
   stats: () => request<Stats>("GET", "/stats"),

@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -29,6 +29,7 @@ import autonomy
 import bus
 import db
 import insights
+import legal
 import jobs
 import memory
 import profiles
@@ -100,8 +101,6 @@ async def _digest_loop() -> None:
             log.warning("Daily summary failed: %s", type(exc).__name__)
         await asyncio.sleep(300)
 
-
-# --------------------------------------------------------------------------- natural timing
 
 _signals: dict[int, dict] = {}  # event id -> {"seen_at", "typing_at", "seen", "typed_at"}; lost on restart (harmless)
 
@@ -216,9 +215,6 @@ async def security_headers(request: Request, call_next):
     return response
 
 
-# --------------------------------------------------------------------------- webhook
-
-
 def _valid_signature(body: bytes, header: str | None) -> bool:
     if not header or not header.startswith("sha256="):
         return False
@@ -271,9 +267,6 @@ def handle_incoming(item: Incoming) -> None:
             except Exception as exc:
                 log.info("Profile lookup skipped: %s", type(exc).__name__)
         _process(ev)
-
-
-# --------------------------------------------------------------------------- pipeline
 
 
 def perform(ev: dict, action: str, reply: str = "") -> None:
@@ -353,6 +346,12 @@ def _process(ev: dict) -> None:
         for merged in db.merge_waiting(ev["platform"], ev["sender_id"], ev["id"]):
             _signals.pop(merged["id"], None)
             bus.publish("event", merged)
+    if ev["channel"] == "dm" and _DELETE_REQUEST.search(ev.get("text") or ""):
+        updated = db.update_event(ev["id"], status=db.ESCALATED, action="escalate", handled_by="agent",
+                                  reason="Data deletion request: forget this person on the People page, then confirm.")
+        bus.publish("event", updated)
+        telegram_bot.notify(updated)
+        return
     started = time.monotonic()
     context = assistant_context(ev)
     decision = decide(channel=ev["channel"], text=ev["text"], platform=ev["platform"], context=context,
@@ -408,6 +407,9 @@ def _process(ev: dict) -> None:
     memory.schedule_update(updated)
 
 
+_DELETE_REQUEST = re.compile(r"\b(delete|erase|remove)\s+(all\s+)?(my|of my)\s+(data|information|info)\b", re.I)
+
+
 def _last_reply_at(ev: dict) -> float | None:
     """When we last answered this person (for a live back-and-forth, replies come quicker)."""
     if not ev.get("sender_id"):
@@ -431,11 +433,37 @@ def assistant_context(ev: dict) -> str:
     return "".join(parts)
 
 
-# --------------------------------------------------------------------------- dashboard
-
 from api import router as api_router  # noqa: E402  (api imports helpers from this module)
 
 app.include_router(api_router)
+
+
+@app.get("/privacy", response_class=HTMLResponse, include_in_schema=False)
+def privacy_page() -> str:
+    return legal.privacy_html()
+
+
+@app.get("/terms", response_class=HTMLResponse, include_in_schema=False)
+def terms_page() -> str:
+    return legal.terms_html()
+
+
+@app.get("/data-deletion", response_class=HTMLResponse, include_in_schema=False)
+def data_deletion_page(code: str | None = Query(None, max_length=40)) -> str:
+    return legal.deletion_html(code)
+
+
+@app.post("/data-deletion/callback", include_in_schema=False)
+async def data_deletion_callback(request: Request):
+    from urllib.parse import parse_qs
+
+    body = (await request.body())[:20_000]
+    signed = parse_qs(body.decode("utf-8", "replace")).get("signed_request", [""])[0]
+    base = settings.public_url or str(request.base_url)
+    try:
+        return JSONResponse(await asyncio.to_thread(legal.handle_callback, signed, base))
+    except legal.SignedRequestError:
+        raise HTTPException(status_code=400, detail="Invalid signed_request") from None
 
 
 @app.get("/healthz", include_in_schema=False)

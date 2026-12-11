@@ -1,6 +1,3 @@
-// Stacked bars: messages and comments per hour over the last 24 hours.
-// Series colours are validated for the dark panel surface; a legend and a
-// table toggle carry identity and values so colour is never the only cue.
 import { useMemo, useState } from "react";
 import type { Stats } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -94,7 +91,7 @@ export function ActivityChart({ data }: { data: Stats["hourly_24h"] }) {
                 <g key={d.hour_start}>
                   {segs.map((g, j) => {
                     const top = j === segs.length - 1;
-                    const h = Math.max(0, g.y0 - g.y1 - (j > 0 ? 2 : 0)); // 2px surface gap between segments
+                    const h = Math.max(0, g.y0 - g.y1 - (j > 0 ? 2 : 0));
                     const r = top ? Math.min(4, barW / 2, h) : 0;
                     const yTop = g.y1;
                     // rounded top only on the uppermost segment, square at the baseline

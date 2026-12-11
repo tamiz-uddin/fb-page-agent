@@ -18,7 +18,6 @@ def _required(name: str) -> str:
 
 class Settings:
     def __init__(self) -> None:
-        # Meta app + Page
         self.app_id = _required("FB_APP_ID")  # App settings > Basic > App ID (not secret)
         self.app_secret = _required("FB_APP_SECRET")  # App settings > Basic > App secret
         self.verify_token = _required("FB_VERIFY_TOKEN")  # any random string you choose
@@ -26,7 +25,6 @@ class Settings:
         self.page_id = _required("FB_PAGE_ID")
         self.graph_version = os.environ.get("FB_GRAPH_VERSION", "v26.0")
 
-        # Behaviour
         # DRY_RUN=true: decide and log, but never post anything to Facebook.
         self.dry_run = os.environ.get("DRY_RUN", "true").lower() != "false"
         self.knowledge_file = os.environ.get("KNOWLEDGE_FILE", "knowledge.md")
@@ -59,7 +57,6 @@ class Settings:
         # Sends response_format={"type": "json_object"}; set false if the provider rejects it.
         self.openai_json_mode = os.environ.get("OPENAI_JSON_MODE", "true").lower() != "false"
 
-        # Dashboard
         self.admin_username = _required("ADMIN_USERNAME")
         # Generate with: python auth.py hash   (never store the plain password)
         self.admin_password_hash = _required("ADMIN_PASSWORD_HASH")
@@ -73,6 +70,8 @@ class Settings:
         self.database_url = os.environ.get("DATABASE_URL", "").strip()
         # Stored messages and comments are deleted after this many days (0 = keep forever).
         self.retention_days = int(os.environ.get("RETENTION_DAYS", "30"))
+        # Public address, e.g. https://agent.tamiz.pro (links in the data deletion callback). Optional.
+        self.public_url = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
 
         # Telegram approvals (optional). Create a bot with @BotFather and put its token here;
         # then connect your own chat from the dashboard (Settings > Telegram).

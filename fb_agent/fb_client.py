@@ -81,6 +81,38 @@ def _post(path: str, data: dict) -> dict:
     return resp.json()
 
 
+class GraphError(RuntimeError):
+    """A Graph API error with Meta's own message (never contains the token)."""
+
+    def __init__(self, code, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def page_call(method: str, path: str, params: dict | None = None) -> dict:
+    """One Graph request with the Page token: GET params in the query, POST/DELETE in the body."""
+    headers = {"Authorization": f"Bearer {page_token()}"}
+    url = f"{_BASE}/{path}"
+    if method == "GET":
+        resp = _client.get(url, params=params or {}, headers=headers)
+    elif method == "POST":
+        resp = _client.post(url, data=params or {}, headers=headers)
+    elif method == "DELETE":
+        resp = _client.request("DELETE", url, params=params or {}, headers=headers)
+    else:
+        raise ValueError(method)
+    try:
+        data = resp.json()
+    except ValueError:
+        resp.raise_for_status()
+        raise GraphError(None, "Unexpected answer from Facebook") from None
+    if isinstance(data, dict) and "error" in data:
+        err = data["error"]
+        log.warning("Graph API %s %s failed: %s", method, path.split("/")[0], err.get("code"))
+        raise GraphError(err.get("code"), (err.get("error_user_msg") or err.get("message") or "Facebook error")[:300])
+    return data
+
+
 def subscribe_page(fields: list[str]) -> dict:
     """Subscribe this app to the Page's webhook fields (e.g. messages, feed)."""
     return _post(f"{settings.page_id}/subscribed_apps", {"subscribed_fields": ",".join(fields)})

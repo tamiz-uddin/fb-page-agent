@@ -111,9 +111,6 @@ def _login(client):
     assert r.status_code == 200
 
 
-# ----------------------------------------------------------------------- webhook
-
-
 def test_verify_handshake(client):
     ok = client.get("/webhook", params={"hub.mode": "subscribe", "hub.verify_token": "test-verify", "hub.challenge": "42"})
     assert ok.status_code == 200 and ok.text == "42"
@@ -174,9 +171,6 @@ def test_facebook_error_is_recorded(client, monkeypatch):
     _post(client, _comment())
     [ev] = db.list_events()
     assert ev["status"] == db.ERROR and "Graph down" in ev["error"]
-
-
-# ----------------------------------------------------------------------- dashboard API
 
 
 def test_api_requires_login(client):
@@ -255,9 +249,6 @@ def test_access_log_redacts_verify_token():
     assert "hub.challenge=1" in record.getMessage()
 
 
-# ----------------------------------------------------------------------- two-step sign-in
-
-
 def _totp_now(secret: str, steps_ahead: int = 0) -> str:
     import time
 
@@ -277,7 +268,6 @@ def test_two_factor_full_flow(client, monkeypatch):
     setup = client.post("/api/security/2fa/setup").json()
     assert setup["otpauth_uri"].startswith("otpauth://totp/") and setup["qr_svg"].startswith("data:image/svg+xml")
     secret = setup["secret"]
-    # stored encrypted, never in clear
     assert secret not in (db.get_setting("totp_pending") or "")
 
     assert client.post("/api/security/2fa/enable", json={"code": "000000"}).status_code == 400
@@ -288,28 +278,23 @@ def test_two_factor_full_flow(client, monkeypatch):
     auth._failures.clear()
 
     client.post("/api/logout")
-    # password alone is not enough, and that is not counted as a failure
     r = client.post("/api/login", json={"username": "admin", "password": "correct horse battery"})
     assert r.status_code == 401 and r.json()["detail"] == "two_factor_required"
     assert sum(map(len, auth._failures.values())) == 0
-    # a wrong code is
     r = client.post("/api/login", json={"username": "admin", "password": "correct horse battery", "code": "123456"})
     assert r.status_code == 401 and sum(map(len, auth._failures.values())) == 1
-    # the next time step's code works once; replaying it fails
     good = _totp_now(secret, 1)
     body = {"username": "admin", "password": "correct horse battery", "code": good}
     assert client.post("/api/login", json=body).status_code == 200
     client.post("/api/logout")
     assert client.post("/api/login", json=body).status_code == 401
 
-    # a recovery code works exactly once
     body["code"] = codes[0].upper()
     assert client.post("/api/login", json=body).status_code == 200
     assert client.get("/api/security").json()["recovery_codes_left"] == 9
     client.post("/api/logout")
     assert client.post("/api/login", json=body).status_code == 401
 
-    # turning it off needs a valid code
     body["code"] = codes[1]
     auth._failures.clear()
     assert client.post("/api/login", json=body).status_code == 200
@@ -322,8 +307,6 @@ def test_two_factor_endpoints_need_login(client):
     assert client.post("/api/security/2fa/setup").status_code == 401
     assert client.get("/api/security").status_code == 401
 
-
-# ----------------------------------------------------------------------- telegram approvals
 
 OWNER = 4242
 
@@ -373,11 +356,9 @@ def test_telegram_pairing_is_one_time_and_owner_only(client, tg):
     assert telegram_bot.owner_chat_id() == OWNER
     assert client.get("/api/telegram").json() == {
         "configured": True, "connected": True, "bot_username": "test_bot", "error": None}
-    # the code is used up: a second chat cannot take over with it
     telegram_bot.handle_update({"message": {"chat": {"id": 1, "type": "private"}, "from": {"id": 1},
                                             "text": f"/start {code}"}})
     assert telegram_bot.owner_chat_id() == OWNER
-    # wrong code from a stranger: ignored, nothing sent to them
     before = len(tg)
     client.post("/api/telegram/pair")
     telegram_bot.handle_update({"message": {"chat": {"id": 1, "type": "private"}, "from": {"id": 1},
@@ -414,7 +395,6 @@ def test_telegram_draft_notification_and_send_button(client, monkeypatch, calls,
     assert done["status"] == db.SENT and done["handled_by"] == "admin (Telegram)"
     edit = next(p for m, p in tg if m == "editMessageText")
     assert edit["reply_markup"] == {"inline_keyboard": []} and "Sent." in edit["text"]
-    # pressing again does not send twice
     _press(f"a:{ev['id']}")
     assert len(calls) == 1
 
@@ -467,8 +447,6 @@ def test_telegram_errors_hide_the_token():
 
     assert telegram_bot._safe(httpx.ConnectError("https://api.telegram.org/botSECRET/getMe")) == "ConnectError"
 
-
-# ----------------------------------------------------------------------- personal assistant
 
 import autonomy  # noqa: E402
 import insights  # noqa: E402
@@ -532,7 +510,6 @@ def test_people_memory_and_forgetting(client, monkeypatch, calls):
     assert "blue shirt M size ache?" in seen[0]
     detail = client.get(f"/api/people/{person['id']}").json()
     assert detail["facts"][0]["text"] == "Wants the blue shirt in size M" and len(detail["events"]) == 1
-    # memory goes into the next direct message, never into public comments
     assert "Wants the blue shirt" in memory.context_for("facebook", "999", "dm")
     assert memory.context_for("facebook", "999", "comment") == ""
     r = client.patch(f"/api/people/{person['id']}", json={"tags": ["VIP", "vip", " wholesale "], "notes": "Pays on time"})
@@ -552,18 +529,15 @@ def test_retention_forgets_quiet_people(client):
 
 
 def test_trust_levels_and_confidence(client, monkeypatch, calls):
-    # auto mode, but the owner set complaints to always ask
     _login(client)
     client.put("/api/assistant", json={"trust": {"complaint": "review"}})
     _decision(monkeypatch, Decision(action="reply", reply="Sorry!", reason="x", topic="complaint", confidence="high"))
     _post(client, _msg(mid="t1"))
     ev = db.list_events()[0]
     assert ev["status"] == db.DRAFT and "always ask you" in ev["reason"] and calls == []
-    # low confidence waits too
     _decision(monkeypatch, Decision(action="reply", reply="Maybe", reason="x", topic="hours", confidence="low"))
     _post(client, _msg(mid="t2"))
     assert db.list_events()[0]["status"] == db.DRAFT
-    # review mode, but a trusted topic with high confidence is sent
     db.set_setting("mode", "review")
     client.put("/api/assistant", json={"trust": {"complaint": "review", "hours": "auto"}})
     _decision(monkeypatch, Decision(action="reply", reply="10-8", reason="x", topic="hours", confidence="high"))
@@ -628,13 +602,11 @@ def test_studio_draft_approve_schedule_publish(client, monkeypatch, tg):
     assert approval["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == f"pa:{post['id']}"
     _press(f"pa:{post['id']}")
     assert db.get_post(post["id"])["status"] == db.POST_SCHEDULED and published == []
-    # the scheduler publishes once the time has come
     for due in db.claim_due_posts(later + 1):
         studio._publish(due)
     done = db.get_post(post["id"])
     assert done["status"] == db.POST_PUBLISHED and done["fb_post_id"] == "111_9" and published == [("Eid offer post", None)]
     assert client.patch(f"/api/posts/{post['id']}", json={"text": "edit"}).status_code == 409
-    # no time set: approving publishes straight away
     now_post = client.post("/api/posts", json={"text": "Now"}).json()
     assert client.post(f"/api/posts/{now_post['id']}/approve").json()["status"] == db.POST_PUBLISHED
 
@@ -681,7 +653,6 @@ def test_threads_group_messages_per_person(client, monkeypatch, calls):
     assert [t["sender_id"] for t in threads] == ["555", "999"]
     t999 = threads[1]
     assert t999["count"] == 2 and t999["pending"] == 2 and t999["last"]["text"] == "second from 999"
-    # the owner answers the newest one; one still waits
     client.post(f"/api/events/{t999['last']['id']}/approve")
     t999 = next(t for t in client.get("/api/threads").json() if t["sender_id"] == "999")
     assert t999["pending"] == 1
@@ -717,11 +688,9 @@ def test_real_name_from_profile_and_avatar_proxy(client, monkeypatch, calls):
     profiles._avatars.clear()
     r = client.get(f"/api/people/{person['id']}/avatar")
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content == b"\xff\xd8jpeg"
-    # never fetch from other hosts
     monkeypatch.setattr(fb_client_module, "user_profile", lambda psid: {"profile_pic": "https://evil.example/x.jpg"})
     profiles._avatars.clear()
     assert client.get(f"/api/people/{person['id']}/avatar").status_code == 404
-    # the owner's own name for someone is kept unless they ask to refresh
     client.patch(f"/api/people/{person['id']}", json={"name": "Rahim bhai"})
     monkeypatch.setattr(fb_client_module, "user_profile", lambda psid: {"name": "Rahim Uddin"})
     assert profiles.ensure("facebook", "999")["name"] == "Rahim bhai"
@@ -819,9 +788,6 @@ def test_ai_provider_settings_api(client):
     assert client.post("/api/ai/reset").json()["source"] == ".env"
     client.delete("/api/ai/key/mistral")
     ai_provider._invalidate()
-
-
-# ----------------------------------------------------------------------- natural reply timing
 
 
 def test_timing_plan_is_human_shaped():
@@ -931,3 +897,125 @@ def test_interrupted_send_is_never_repeated(client):
                          status=db.SENDING, reply="Hello", action="reply")
     assert db.release_stuck_sending() == 1
     assert db.get_event(ev["id"])["status"] == db.ERROR
+
+
+def _signed(payload: dict, secret: str = "test-secret") -> str:
+    import base64
+
+    enc = lambda b: base64.urlsafe_b64encode(b).decode().rstrip("=")
+    body = enc(json.dumps(payload).encode())
+    sig = enc(hmac.new(secret.encode(), body.encode(), hashlib.sha256).digest())
+    return f"{sig}.{body}"
+
+
+def test_public_legal_pages_need_no_login_and_escape_details(client):
+    _login(client)
+    client.put("/api/legal", json={"operator_name": "<b>Shop</b>", "contact_email": "owner@example.test"})
+    client.post("/api/logout")
+    for path in ("/privacy", "/terms", "/data-deletion"):
+        r = client.get(path)
+        assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+        assert "&lt;b&gt;Shop&lt;/b&gt;" in r.text and "<b>Shop</b>" not in r.text
+    assert "owner@example.test" in client.get("/privacy").text
+    assert client.put("/api/legal", json={"contact_email": "x"}).status_code in (401, 422)
+
+
+def test_data_deletion_callback(client, monkeypatch):
+    monkeypatch.setattr(app_module.settings, "app_secret", "test-secret")
+    db.touch_contact("facebook", "4242", "Someone")
+    db.insert_event(platform="facebook", channel="dm", external_id="d1", sender_id="4242", text="hi", status=db.SENT)
+    r = client.post("/data-deletion/callback", data={"signed_request": _signed(
+        {"algorithm": "HMAC-SHA256", "user_id": "4242", "issued_at": 1})})
+    assert r.status_code == 200
+    out = r.json()
+    assert out["confirmation_code"] and out["url"].endswith(f"/data-deletion?code={out['confirmation_code']}")
+    assert db.find_contact("facebook", "4242") is None and db.list_events() == []
+    status = client.get(f"/data-deletion?code={out['confirmation_code']}").text
+    assert "was deleted" in status and "4242" not in db.get_setting("deletion_requests")
+    bad = client.post("/data-deletion/callback", data={"signed_request": _signed({"algorithm": "HMAC-SHA256"}, "wrong")})
+    assert bad.status_code == 400
+
+
+def test_delete_my_data_message_goes_to_the_owner(client, monkeypatch, calls):
+    def never(*a, **k):
+        raise AssertionError("the agent must not answer a deletion request")
+
+    monkeypatch.setattr(app_module, "decide", never)
+    _post(client, _msg(text="Please delete my data"))
+    [ev] = db.list_events()
+    assert ev["status"] == db.ESCALATED and "deletion" in ev["reason"] and calls == []
+
+
+@pytest.fixture
+def graph(monkeypatch):
+    import page_control
+
+    seen = []
+    answers = {}
+
+    def fake(method, path, params=None):
+        seen.append((method, path, params or {}))
+        for key, value in answers.items():
+            if key == (method, path) or key == path:
+                if isinstance(value, Exception):
+                    raise value
+                return value
+        return {"success": True}
+
+    monkeypatch.setattr(page_control, "page_call", fake)
+    monkeypatch.setattr(page_control.settings, "page_id", "111")
+    return seen, answers
+
+
+def test_page_profile_rules(client, graph):
+    seen, answers = graph
+    answers["111"] = {"id": "111", "name": "Shop", "about": "Hi"}
+    _login(client)
+    assert client.get("/api/page/profile").json()["name"] == "Shop"
+    assert client.patch("/api/page/profile", json={"about": "x" * 101}).status_code == 422
+    assert client.patch("/api/page/profile", json={"website": "example.test"}).status_code == 400
+    assert client.patch("/api/page/profile", json={"hours": {"mon_1_open": "9am"}}).status_code == 400
+    ok = client.patch("/api/page/profile", json={"about": "Open daily", "hours": {"mon_1_open": "09:00", "mon_1_close": "18:00"}})
+    assert ok.status_code == 200
+    post = [s for s in seen if s[0] == "POST"][-1]
+    assert post[2]["about"] == "Open daily" and json.loads(post[2]["hours"]) == {"mon_1_open": "09:00", "mon_1_close": "18:00"}
+
+
+def test_posts_and_comments_only_for_this_page(client, graph):
+    from fb_client import GraphError
+
+    seen, answers = graph
+    answers["111/published_posts"] = {"data": [{"id": "111_5", "message": "Sale", "comments": {"summary": {"total_count": 3}}}],
+                                      "paging": {"cursors": {"after": "c1"}, "next": "https://x"}}
+    answers["111_5/comments"] = {"data": [{"id": "5_9", "message": "price?", "from": {"id": "222", "name": "A"}, "can_hide": True}]}
+    _login(client)
+    r = client.get("/api/page/posts").json()
+    assert r["posts"][0]["comments"] == 3 and r["next"] == "c1"
+    assert client.get("/api/page/posts/111_5/comments").json()["comments"][0]["can_hide"] is True
+    assert client.delete("/api/page/posts/999_5").status_code == 400  # another Page's post
+    assert client.patch("/api/page/posts/111_5", json={"message": "New text"}).status_code == 200
+    assert client.post("/api/page/comments/5_9/hidden", json={"hidden": True}).json()["hidden"] is True
+    assert ("POST", "5_9", {"is_hidden": "true"}) in seen
+    assert client.delete("/api/page/comments/5_9").status_code == 200
+    answers[("POST", "111_5")] = GraphError(100, "An app can only update a Page post if the post was made using that app")
+    bad = client.patch("/api/page/posts/111_5", json={"message": "x"})
+    assert bad.status_code == 502 and "made using that app" in bad.json()["detail"]
+
+
+def test_insights_skip_unavailable_metrics(client, graph):
+    from fb_client import GraphError
+
+    seen, answers = graph
+    answers["111"] = {"followers_count": 40, "fan_count": 38}
+    answers["111/insights"] = {"data": []}
+    _login(client)
+    r = client.get("/api/page/insights").json()
+    assert r["available"] is False and "100 or more likes" in r["note"] and r["followers"] == 40
+    answers["111/insights"] = GraphError(100, "The value must be a valid insights metric")
+    assert client.get("/api/page/insights").status_code == 200
+
+
+def test_image_proxy_only_fetches_facebook_hosts(client):
+    _login(client)
+    assert client.get("/api/page/image", params={"url": "https://evil.example.test/x.jpg"}).status_code == 404
+    assert client.get("/api/page/image", params={"url": "http://scontent.xx.fbcdn.net/x.jpg"}).status_code == 404

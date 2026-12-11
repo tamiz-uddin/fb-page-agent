@@ -74,9 +74,6 @@ def digest_text() -> str:
     return "\n".join(lines)
 
 
-# --------------------------------------------------------------------------- knowledge gaps
-
-
 class Gap(BaseModel):
     question: str = Field(description="The question customers ask, in the language they mostly used.")
     count: int = Field(description="How many of the messages ask this.")

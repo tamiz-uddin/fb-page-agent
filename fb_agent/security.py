@@ -69,9 +69,6 @@ def _normalise(code: str) -> str:
     return "".join(ch for ch in code.lower() if ch.isalnum())
 
 
-# --------------------------------------------------------------------------- state
-
-
 def enabled() -> bool:
     return bool(db.get_setting(_K_SECRET))
 
@@ -84,9 +81,6 @@ def _new_recovery_codes() -> list[str]:
     codes = [f"{secrets.token_hex(3)}-{secrets.token_hex(3)}" for _ in range(RECOVERY_CODE_COUNT)]
     db.set_setting(_K_CODES, json.dumps([_hash_code(c) for c in codes]))
     return codes
-
-
-# --------------------------------------------------------------------------- setup
 
 
 def begin_setup(username: str) -> dict:
@@ -116,9 +110,6 @@ def disable() -> None:
 
 def regenerate_recovery_codes() -> list[str]:
     return _new_recovery_codes()
-
-
-# --------------------------------------------------------------------------- verification
 
 
 def _check_totp(secret: str, code: str) -> bool:

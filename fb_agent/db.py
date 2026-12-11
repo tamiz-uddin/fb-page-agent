@@ -21,16 +21,15 @@ from sqlalchemy.pool import StaticPool
 
 from config import settings
 
-# Event statuses
-THINKING = "thinking"      # LLM is deciding
-SENT = "sent"              # agent replied
-HIDDEN = "hidden"          # agent hid the comment
-IGNORED = "ignored"        # nothing to do
-ESCALATED = "escalated"    # needs a human
-DRAFT = "draft"            # review mode: waiting for approval
-DRY_RUN = "dry_run"        # dry-run mode: decided, nothing posted
-ERROR = "error"            # posting or deciding failed
-RESOLVED = "resolved"      # a human dealt with it
+THINKING = "thinking"
+SENT = "sent"
+HIDDEN = "hidden"
+IGNORED = "ignored"
+ESCALATED = "escalated"
+DRAFT = "draft"
+DRY_RUN = "dry_run"
+ERROR = "error"
+RESOLVED = "resolved"
 FOLLOW_UP = "follow_up"    # the agent sent a holding reply; the owner still has to act
 WAITING = "waiting"        # reply decided, goes out at send_at (natural timing)
 SENDING = "sending"        # being sent right now (taken from waiting)
@@ -111,7 +110,6 @@ facts = sa.Table(
     sqlite_autoincrement=True,
 )
 
-# Post statuses
 POST_DRAFT = "draft"          # being written
 POST_PENDING = "pending"      # waiting for the owner's approval
 POST_SCHEDULED = "scheduled"  # approved, published at scheduled_at by the server
@@ -389,9 +387,6 @@ def purge_older_than(days: int) -> int:
         return removed
 
 
-# --------------------------------------------------------------------------- voice
-
-
 def human_replies(limit: int = 500) -> list[dict]:
     """Replies a person sent (not the agent), newest first: the examples of the owner's voice."""
     stmt = (
@@ -428,9 +423,6 @@ def events_since(since: float, statuses: tuple[str, ...] | None = None, limit: i
         stmt = stmt.where(events.c.status.in_(statuses))
     with _tx() as conn:
         return [dict(r._mapping) for r in conn.execute(stmt.order_by(events.c.id.desc()).limit(limit))]
-
-
-# --------------------------------------------------------------------------- people
 
 
 def touch_contact(platform: str, sender_id: str, name: str | None = None, now: float | None = None) -> dict:
@@ -552,8 +544,6 @@ def delete_fact(contact_id: int, fact_id: int) -> bool:
     with _tx() as conn:
         return conn.execute(sa.delete(facts).where(facts.c.id == fact_id, facts.c.contact_id == contact_id)).rowcount > 0
 
-
-# --------------------------------------------------------------------------- posts
 
 POST_EDITABLE = {"brief", "text", "link", "status", "scheduled_at", "published_at", "fb_post_id", "error"}
 

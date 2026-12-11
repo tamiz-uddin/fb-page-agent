@@ -1,23 +1,23 @@
 # Deploying the Page Agent to a VPS
 
-This runs the webhook and the dashboard behind Caddy, which gets and renews the HTTPS certificate on its own.
+This runs the webhook and the dashboard in Docker. HTTPS comes from the server's existing web server (CloudPanel, section 4a) or, on a bare server, from the bundled Caddy.
 
 Last updated: 11 December 2026.
 
 ## What you need
 
 - A VPS with Docker Engine and the Docker Compose plugin. 1 vCPU and 1 GB RAM is enough.
-- A domain or subdomain for the dashboard, for example `agent.example.com`.
-- Ports 80 and 443 open in the VPS firewall. Caddy needs port 80 for the certificate challenge.
+- A domain or subdomain for the dashboard, for example `agent.tamiz.pro`.
+- Ports 80 and 443 open in the VPS firewall, for the web server that handles HTTPS.
 
 ## 1. Point the domain at the VPS
 
-At your DNS provider, add an `A` record: `agent` → your VPS's IPv4 address. If the VPS has IPv6, add an `AAAA` record too.
+At the DNS provider for `tamiz.pro`, add an `A` record: `agent` → your VPS's IPv4 address. If the VPS has IPv6, add an `AAAA` record too.
 
 Check it before going on:
 
 ```bash
-dig +short agent.example.com
+dig +short agent.tamiz.pro
 ```
 
 ## 2. Copy the project to the VPS
@@ -48,27 +48,48 @@ docker run --rm -it -v "$PWD/fb_agent:/w" -w /w python:3.14-slim python auth.py 
 python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
+Also set `PUBLIC_URL=https://agent.tamiz.pro` (used in data deletion confirmations).
+
 Leave `DATABASE_URL`, `DATABASE_PATH` and `KNOWLEDGE_FILE` out of `fb_agent/.env`: Compose connects the app to its PostgreSQL container and keeps the knowledge file in the `/data` volume.
 
-Use a long-lived Page access token in production. A User token expires within hours and the agent stops replying when it does. The Settings page in the dashboard shows the token type and expiry.
+Use a **System User** token in production: in Meta Business settings, go to Users > System users, add one, assign the app and the Page, and generate a token with the Page permissions. Meta says these do not expire on a timer (they can still be revoked). A token from Graph API Explorer is tied to your personal login and can stop working. The Settings page shows the token type and expiry.
+
+The AI provider and its key can be set after the first sign-in on **Settings > AI model**; nothing about it is needed in `.env`.
 
 ## 4. Start it
 
 ```bash
 # .env next to docker-compose.yml (not fb_agent/.env)
-echo "DOMAIN=agent.example.com" > .env
-echo "POSTGRES_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+echo "POSTGRES_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" > .env
 chmod 600 .env
 docker compose up -d --build
 docker compose logs -f
 ```
 
-Wait for Caddy to log that it obtained a certificate, then open `https://agent.example.com` and sign in.
+Then set up HTTPS (section 4a for CloudPanel), open `https://agent.tamiz.pro` and sign in.
+
+## 4a. HTTPS through CloudPanel (or another existing web server)
+
+If the server already runs CloudPanel, Nginx or Apache on ports 80 and 443, leave Caddy off (the default) and let that web server forward the domain to the app, which listens on `127.0.0.1:8000` only.
+
+In CloudPanel:
+
+1. **Sites > Add Site > Create a Reverse Proxy.**
+2. Domain name: `agent.tamiz.pro`. Reverse proxy URL: `http://127.0.0.1:8000`. Pick a site user and save.
+3. Open the new site, go to **SSL/TLS > Actions > New Let's Encrypt Certificate**, and create it.
+
+If port 8000 is already used by one of your PM2 apps, put `APP_PORT=8010` (any free port) in the `.env` next to `docker-compose.yml` and use that port in the proxy URL. Check with `ss -ltnp | grep 8000`.
+
+Live dashboard updates already send `X-Accel-Buffering: no`, so Nginx needs no extra settings.
+
+Memory is capped in `docker-compose.yml` (app 350 MB, database 256 MB) so this app cannot take memory from the other apps on the server.
+
+On a server with no web server of its own, start Caddy too: `docker compose --profile caddy up -d`, with `DOMAIN` set in `.env`.
 
 ## 5. Point Meta at the new address
 
 1. In the Meta app dashboard, go to the webhook settings for the **Page** object.
-2. Set the callback URL to `https://agent.example.com/webhook`, with the same verify token as `FB_VERIFY_TOKEN`.
+2. Set the callback URL to `https://agent.tamiz.pro/webhook`, with the same verify token as `FB_VERIFY_TOKEN`.
 3. Click **Verify and save**.
 4. Re-run the subscription check from the server:
 
@@ -78,7 +99,11 @@ Wait for Caddy to log that it obtained a certificate, then open `https://agent.e
 
 5. Open **Settings** in the dashboard and press **Re-check**. Both the token and the webhook rows should be green.
 
-You can then stop ngrok on your laptop.
+You can then stop cloudflared and the server on your laptop. Only one copy may receive the webhook.
+
+## 6. Meta app setup and going live
+
+See [meta/META_SETUP.md](meta/META_SETUP.md): the public pages, app settings, App Review and Live mode.
 
 ## Updating
 
@@ -86,6 +111,72 @@ You can then stop ngrok on your laptop.
 git pull
 docker compose up -d --build
 ```
+
+## Deploys with GitHub Actions
+
+`.github/workflows/ci-cd.yml` never runs on its own. Start it from the repository's **Actions** tab: choose **CI/CD**, then **Run workflow**, pick the branch, and tick **Deploy** to release it. Without the tick it only runs the checks.
+
+1. **Backend tests**: pytest, including the PostgreSQL test against a throwaway database.
+2. **Dashboard build**: type check and Vite build.
+3. **Docker image**: built on every run. When deploying, it is pushed to `ghcr.io/tamiz-uddin/fb-page-agent`, tagged `sha-<commit>` and `main`.
+4. **Deploy** (only with **Deploy** ticked, only from `main`, and only after everything above passes): copies `docker-compose.yml` and `Caddyfile` to the VPS over SSH, pulls the new image and restarts. The database and `.env` files on the VPS are not touched. Schema migrations run when the app starts.
+
+### One-time setup
+
+On the VPS:
+
+```bash
+# A user for deploys, allowed to run Docker
+sudo adduser deploy            # sets a password; use 20+ random characters
+sudo usermod -aG docker deploy
+sudo mkdir -p /opt/fb-page-agent/fb_agent && sudo chown -R deploy /opt/fb-page-agent
+# Put .env (POSTGRES_PASSWORD) and fb_agent/.env in /opt/fb-page-agent, as in steps 3 and 4.
+```
+
+The deploy can sign in with **a password** or **an SSH key**.
+
+**Password.** The VPS must allow password logins for SSH (`PasswordAuthentication yes` in `/etc/ssh/sshd_config`, the default on most images). Password logins are open to guessing from the whole internet, so:
+
+- give `deploy` a long random password (`python3 -c "import secrets; print(secrets.token_urlsafe(24))"`), not one you use anywhere else;
+- install `fail2ban` (`sudo apt install fail2ban`), which blocks an IP after repeated wrong passwords;
+- keep root logins off (`PermitRootLogin no` or `prohibit-password`).
+
+**SSH key** (safer, and you can turn password logins off afterwards). On your computer:
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "github-deploy" -f ./deploy_key
+ssh-copy-id -i ./deploy_key.pub deploy@agent.tamiz.pro
+```
+
+Either way, record the server's host key so the workflow can tell it is talking to your VPS:
+
+```bash
+ssh-keyscan agent.tamiz.pro      # compare with: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the VPS
+```
+
+In GitHub, open the repository's **Settings > Environments**, create **production**, and optionally add yourself as a required reviewer so each deploy waits for your approval. Add to that environment:
+
+| Type | Name | Value |
+|---|---|---|
+| Secret | `VPS_PASSWORD` | the `deploy` user's password (password sign-in) |
+| Secret | `VPS_SSH_KEY` | or: contents of `deploy_key`, the private half (key sign-in; used if both are set) |
+| Secret | `VPS_KNOWN_HOSTS` | the `ssh-keyscan` output, after checking the fingerprint |
+| Variable | `VPS_HOST` | `agent.tamiz.pro` or the VPS IP |
+| Variable | `VPS_USER` | `deploy` |
+| Variable | `VPS_PORT` | optional, default 22 |
+| Variable | `VPS_APP_DIR` | optional, default `/opt/fb-page-agent` |
+| Variable | `APP_URL` | optional, `https://agent.tamiz.pro`, for the health check |
+
+With a key, delete `deploy_key` from your computer afterwards. The password or key is only ever read from GitHub's encrypted secrets and is removed from the runner when the job ends. The workflow signs in to the registry on the VPS with its own short-lived token and signs out after pulling, so no registry password is stored there.
+
+To run the deployed image by hand on the VPS, set `APP_IMAGE` first; without it Compose builds from source:
+
+```bash
+cat deployed.txt                      # APP_IMAGE=ghcr.io/...:sha-<commit>
+export $(cat deployed.txt) && docker compose up -d --no-build
+```
+
+**Rolling back:** re-run the deploy job of an earlier successful run in the Actions tab. If the newer version changed the database schema, restore a backup as well; migrations are not reversed automatically.
 
 The database lives in the `db-data` volume and the knowledge file in `app-data`; both survive rebuilds. Schema changes run automatically when the app starts.
 
@@ -107,13 +198,13 @@ Earlier versions kept data in `/data/agent.db`. The new version starts with an e
 - The dashboard has one admin account. Use a password of 16 or more characters. Five wrong attempts from one IP lock that IP out for 15 minutes.
 - Login cookies are `HttpOnly`, `Secure` and `SameSite=Strict`, and expire after 7 days.
 - Keep the app at **one** worker. The live stream and the login lockout are held in memory.
-- Only Caddy is published. The app container listens on the internal Docker network only.
-- Firewall everything except 22, 80 and 443, and use SSH keys rather than passwords.
+- Only the web server is public. The app listens on 127.0.0.1 only, and the database only on the internal Docker network.
+- Firewall everything except 22, 80 and 443. SSH keys are safer than passwords; if you use a password, make it long and random and run fail2ban.
 
 ## Privacy
 
 The dashboard stores the text of every message and comment, the sender's Facebook ID and, for comments, their name. It deletes them after `RETENTION_DAYS` (30 by default).
 
 - **Data residency.** Choose where the VPS is located deliberately. If the Page serves Australian customers, this is personal information under the Australian Privacy Act 1988, and APP 8 applies when it is sent or stored overseas.
-- **LLM provider.** The language model provider receives every message too. The current `OPENAI_BASE_URL` is a third-party relay whose operator and data handling are not known. Review this before going live with real customers.
+- **AI provider.** The provider chosen on Settings > AI model receives every message. Review its data terms (training opt-out, region) before going live with real people.
 - **Getting advice.** This is background, not legal advice. Check your obligations with a privacy professional.

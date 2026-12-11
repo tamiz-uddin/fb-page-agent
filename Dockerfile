@@ -1,4 +1,3 @@
-# ---- 1. Build the dashboard ----
 FROM node:lts-alpine AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
@@ -6,7 +5,6 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-# ---- 2. Python runtime ----
 FROM python:3.14-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -19,6 +17,7 @@ COPY fb_agent/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY fb_agent/*.py fb_agent/knowledge.md fb_agent/alembic.ini ./
 COPY fb_agent/migrations ./migrations
+COPY fb_agent/connectors ./connectors
 COPY --from=web /web/dist /app/web/dist
 RUN useradd --system --uid 10001 agent && mkdir -p /data && chown agent /data
 USER agent

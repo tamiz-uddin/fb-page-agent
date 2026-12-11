@@ -8,6 +8,7 @@ import { TelegramCard } from "@/components/app/TelegramCard";
 import { AssistantCard } from "@/components/app/AssistantCard";
 import { AIProviderCard } from "@/components/app/AIProviderCard";
 import { ReplyTimingCard } from "@/components/app/ReplyTimingCard";
+import { LegalCard } from "@/components/app/LegalCard";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/misc";
@@ -70,7 +71,7 @@ export function SettingsPage() {
           ))}
         </nav>
         <div className="min-w-0 max-w-3xl flex-1 space-y-5">
-          {tab === "general" && <GeneralTab />}
+          {tab === "general" && <><GeneralTab /><LegalCard /></>}
           {tab === "ai" && <AIProviderCard />}
           {tab === "assistant" && <><ReplyTimingCard /><AssistantCard /></>}
           {tab === "connections" && <><HealthCard /><TelegramCard /></>}

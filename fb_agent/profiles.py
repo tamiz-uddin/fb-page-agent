@@ -98,3 +98,31 @@ def avatar(contact: dict) -> tuple[bytes, str] | None:
             _avatars.clear()
         _avatars[contact["id"]] = (now, *result) if result else (now, None, None)
     return result
+
+
+_images: dict[str, tuple[float, bytes, str]] = {}
+IMAGE_MAX_BYTES = 5_000_000
+
+
+def fetch_image(url: str) -> tuple[bytes, str] | None:
+    """A Facebook-hosted picture (Page photo, post image) for the dashboard, which may only load
+    images from its own address. Only https URLs on Facebook's image hosts; redirects are not followed."""
+    if not _allowed(url):
+        return None
+    now = time.time()
+    with _lock:
+        hit = _images.get(url)
+    if hit and now - hit[0] < AVATAR_TTL:
+        return hit[1], hit[2]
+    try:
+        resp = httpx.get(url, timeout=10.0, follow_redirects=False)
+    except httpx.HTTPError:
+        return None
+    ctype = resp.headers.get("content-type", "").split(";")[0]
+    if resp.status_code != 200 or not ctype.startswith("image/") or len(resp.content) > IMAGE_MAX_BYTES:
+        return None
+    with _lock:
+        if len(_images) > 300:
+            _images.clear()
+        _images[url] = (now, resp.content, ctype)
+    return resp.content, ctype

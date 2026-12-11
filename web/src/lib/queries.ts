@@ -1,5 +1,3 @@
-// Server state lives in TanStack Query. Live updates (SSE, see live.tsx) write
-// into the same cache, so every view stays consistent without refetching.
 import { keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, type Channel, type Mode, type Platform } from "./api";
@@ -10,6 +8,12 @@ export const keys = {
   settings: ["settings"] as const,
   ai: ["ai"] as const,
   timing: ["timing"] as const,
+  pageProfile: ["page", "profile"] as const,
+  pagePosts: ["page", "posts"] as const,
+  pageScheduled: ["page", "scheduled"] as const,
+  pageComments: (id: string) => ["page", "comments", id] as const,
+  pageInsights: (days: number) => ["page", "insights", days] as const,
+  legal: ["legal"] as const,
   health: ["health"] as const,
   knowledge: ["knowledge"] as const,
   security: ["security"] as const,

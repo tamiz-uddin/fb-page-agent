@@ -68,7 +68,6 @@ export function PlatformTag({ platform, className }: { platform: Platform; class
   );
 }
 
-/** Name to show for the person behind an event. */
 export function senderName(e: Pick<AgentEvent, "sender_name" | "channel" | "platform">) {
   if (e.sender_name) return e.sender_name;
   const where = PLATFORM[e.platform]?.label ?? "";

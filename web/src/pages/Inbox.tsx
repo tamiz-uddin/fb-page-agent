@@ -1,6 +1,3 @@
-// Inbox as conversations: one thread per person, newest activity first.
-// The list shows who is waiting for you; the thread shows everything they
-// wrote and every reply, with actions inline and one reply box at the bottom.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowLeft, Check, CheckCheck, CheckCircle2, Clock, EyeOff, MessageSquareText, Pause, PenLine, Search, Send, TriangleAlert, X } from "lucide-react";

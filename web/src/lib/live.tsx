@@ -1,6 +1,3 @@
-// Live updates over Server-Sent Events. Keeps a rolling list of recent events
-// for the live feed, and pushes every change into the TanStack Query cache so
-// lists, counters and open details refresh by themselves.
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type AgentEvent, type AppSettings, type Mode } from "./api";

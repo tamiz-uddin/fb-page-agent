@@ -44,7 +44,6 @@ export function KnowledgePage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [dirty, content, save]);
 
-  // Warn before leaving the tab with unsaved edits.
   useEffect(() => {
     if (!dirty) return;
     const onLeave = (e: BeforeUnloadEvent) => e.preventDefault();

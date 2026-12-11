@@ -94,9 +94,6 @@ def call(method: str, **params):
     return _result(response)
 
 
-# --------------------------------------------------------------------------- owner and pairing
-
-
 def owner_chat_id() -> int | None:
     value = db.get_setting("telegram_chat_id")
     return int(value) if value else None
@@ -166,9 +163,6 @@ def disconnect() -> None:
     bus.publish("telegram", {"connected": False})
 
 
-# --------------------------------------------------------------------------- outgoing
-
-
 def send(text: str, **params) -> dict:
     chat_id = owner_chat_id()
     if chat_id is None:
@@ -228,9 +222,6 @@ def notify(ev: dict | None) -> None:
         send(format_event(ev), reply_markup=buttons(ev))
     except Exception as exc:
         log.warning("Telegram notification for event %s failed: %s", ev["id"], _safe(exc))
-
-
-# --------------------------------------------------------------------------- incoming
 
 
 def _who() -> str:

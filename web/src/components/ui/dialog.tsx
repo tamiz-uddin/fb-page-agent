@@ -15,7 +15,6 @@ function Overlay() {
   );
 }
 
-/** Centred modal. */
 export function DialogContent({ className, children, ...props }: ComponentProps<typeof D.Content>) {
   return (
     <D.Portal>
@@ -35,7 +34,6 @@ export function DialogContent({ className, children, ...props }: ComponentProps<
   );
 }
 
-/** Panel that slides in from the right. */
 export function SheetContent({ className, children, title, ...props }: ComponentProps<typeof D.Content> & { title?: ReactNode }) {
   return (
     <D.Portal>

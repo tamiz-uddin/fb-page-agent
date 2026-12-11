@@ -264,8 +264,6 @@ def decide(channel: Literal["dm", "comment"], text: str, platform: str = "facebo
     return decision
 
 
-# --- Anthropic (Claude) -----------------------------------------------------
-
 def _decide_anthropic(cfg, system: str, content: str) -> Decision:
     import anthropic
 
@@ -294,8 +292,6 @@ def _decide_anthropic(cfg, system: str, content: str) -> Decision:
         return _escalate(f"No usable answer ({response.stop_reason}).")
     return response.parsed_output
 
-
-# --- OpenAI-compatible ------------------------------------------------------
 
 def _parse_json_decision(content: str) -> Decision | None:
     # Some models wrap JSON in ```json fences or add a sentence around it.
@@ -345,9 +341,6 @@ def _decide_openai(cfg, system: str, content: str) -> Decision:
         log.error("LLM output was not a valid decision JSON")
         return _escalate("Unparseable LLM output.")
     return decision
-
-
-# --- Other assistant tasks (voice profile, memory, posts, suggestions) --------
 
 
 class LLMError(RuntimeError):
