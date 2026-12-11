@@ -1,0 +1,35 @@
+import { ToggleGroup } from "radix-ui";
+import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
+
+/** A single-choice pill control (tabs that filter, channel pickers). */
+export function Segmented<T extends string>({ value, onChange, options, className, label }: {
+  value: T;
+  onChange: (v: T) => void;
+  options: { value: T; label: ReactNode; count?: number }[];
+  className?: string;
+  label: string;
+}) {
+  return (
+    <ToggleGroup.Root
+      type="single"
+      value={value}
+      onValueChange={(v) => v && onChange(v as T)}
+      aria-label={label}
+      className={cn("inline-flex gap-0.5 rounded-lg border border-line bg-panel-2 p-0.5 text-sm", className)}
+    >
+      {options.map((o) => (
+        <ToggleGroup.Item
+          key={o.value}
+          value={o.value}
+          className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-ink-3 transition-colors hover:text-ink data-[state=on]:bg-panel data-[state=on]:text-ink data-[state=on]:shadow-card"
+        >
+          {o.label}
+          {o.count !== undefined && (
+            <span className="tabular rounded-full bg-active px-1.5 text-[11px] text-ink-2">{o.count}</span>
+          )}
+        </ToggleGroup.Item>
+      ))}
+    </ToggleGroup.Root>
+  );
+}

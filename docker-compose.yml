@@ -1,13 +1,17 @@
-# Usage on the VPS:
-#   DOMAIN=agent.example.com docker compose up -d --build
-# (or put DOMAIN=... in a .env file next to this one)
+# Usage on the VPS: put these in a .env file next to this one, then
+#   docker compose up -d --build
+#   DOMAIN=agent.example.com
+#   POSTGRES_PASSWORD=<long random value, e.g. python3 -c "import secrets; print(secrets.token_urlsafe(32))">
 services:
   app:
     build: .
     restart: unless-stopped
     env_file: fb_agent/.env
+    depends_on:
+      db:
+        condition: service_healthy
     environment:
-      DATABASE_PATH: /data/agent.db
+      DATABASE_URL: postgresql+psycopg://agent:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/agent
       KNOWLEDGE_FILE: /data/knowledge.md
       COOKIE_SECURE: "true"
     volumes:
@@ -19,6 +23,23 @@ services:
       interval: 60s
       timeout: 5s
       retries: 3
+
+  db:
+    # PostgreSQL 18 with the pgvector extension (used by the memory features later).
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: agent
+      POSTGRES_DB: agent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agent -d agent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Not published to the host: only the app container can reach it.
 
   caddy:
     image: caddy:2-alpine
@@ -38,5 +59,6 @@ services:
 
 volumes:
   app-data:
+  db-data:
   caddy-data:
   caddy-config:

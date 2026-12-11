@@ -1,0 +1,64 @@
+// Server state lives in TanStack Query. Live updates (SSE, see live.tsx) write
+// into the same cache, so every view stays consistent without refetching.
+import { keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { api, type Channel, type Mode } from "./api";
+
+export const keys = {
+  me: ["me"] as const,
+  stats: ["stats"] as const,
+  settings: ["settings"] as const,
+  health: ["health"] as const,
+  knowledge: ["knowledge"] as const,
+  events: (f: EventFilter) => ["events", f] as const,
+  attention: ["events", "attention"] as const,
+  event: (id: number) => ["event", id] as const,
+};
+
+export interface EventFilter {
+  status?: string;
+  channel?: Channel | "";
+  q?: string;
+}
+
+export const ATTENTION = ["escalated", "draft", "error"] as const;
+
+export const statsQuery = queryOptions({ queryKey: keys.stats, queryFn: api.stats, refetchInterval: 60_000 });
+export const settingsQuery = queryOptions({ queryKey: keys.settings, queryFn: api.settings });
+export const healthQuery = queryOptions({ queryKey: keys.health, queryFn: () => api.health(), staleTime: 60_000 });
+export const knowledgeQuery = queryOptions({ queryKey: keys.knowledge, queryFn: api.knowledge, staleTime: Infinity });
+export const attentionQuery = queryOptions({
+  queryKey: keys.attention,
+  queryFn: () => api.events({ status: ATTENTION.join(","), limit: 200 }),
+});
+
+/** Newest page of events for a filter; older pages are fetched on demand by the caller. */
+export function useEventsPage(f: EventFilter) {
+  return useQuery({
+    queryKey: keys.events(f),
+    queryFn: () => api.events({ ...f, limit: 50 }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useEventDetail(id: number | null) {
+  return useQuery({
+    queryKey: keys.event(id ?? 0),
+    queryFn: () => api.event(id!),
+    enabled: id != null,
+  });
+}
+
+export function useSetMode() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (m: Mode) => api.setMode(m),
+    onSuccess: (s) => {
+      qc.setQueryData(keys.settings, s);
+      toast.success(`Mode set to ${MODE_LABEL[s.mode]}`);
+    },
+    onError: (e) => toast.error(e.message),
+  });
+}
+
+export const MODE_LABEL: Record<Mode, string> = { auto: "Auto-reply", review: "Review first", dry_run: "Dry run" };

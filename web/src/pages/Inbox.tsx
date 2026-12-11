@@ -1,71 +1,61 @@
+import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { api, type AgentEvent, type Status } from "../api";
-import { EventList } from "../components/EventList";
-import { PageHeader } from "../components/Layout";
-import { Card, Empty, cx } from "../components/ui";
-import { useLive } from "../live";
+import { useMemo, useState } from "react";
+import { EventList, EventListSkeleton, PageHeader } from "@/components/app/EventList";
+import { Card } from "@/components/ui/card";
+import { Empty } from "@/components/ui/misc";
+import { Segmented } from "@/components/ui/segmented";
+import type { AgentEvent, Status } from "@/lib/api";
+import { useLive } from "@/lib/live";
+import { ATTENTION, attentionQuery } from "@/lib/queries";
 
-const TABS: { key: "all" | Status; label: string }[] = [
-  { key: "all", label: "All" },
-  { key: "escalated", label: "Needs human" },
-  { key: "draft", label: "Drafts" },
-  { key: "error", label: "Errors" },
+type Tab = "all" | "escalated" | "draft" | "error";
+const TABS: { value: Tab; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "escalated", label: "Needs you" },
+  { value: "draft", label: "Drafts" },
+  { value: "error", label: "Errors" },
 ];
-const ATTENTION = ["escalated", "draft", "error"];
 
-export function InboxPage({ onOpen }: { onOpen: (id: number) => void }) {
+export function InboxPage() {
   const { events } = useLive();
-  const [older, setOlder] = useState<AgentEvent[]>([]);
-  const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("all");
+  const attention = useQuery(attentionQuery);
+  const [tab, setTab] = useState<Tab>("all");
 
-  // The live list holds recent events; fetch older attention items once.
-  useEffect(() => {
-    api.events({ status: ATTENTION.join(","), limit: 200 }).then(setOlder).catch(() => {});
-  }, []);
-
-  const items = useMemo(() => {
+  // Server list for completeness, live copies for freshness.
+  const all = useMemo(() => {
     const byId = new Map<number, AgentEvent>();
-    [...older, ...events].forEach((e) => byId.set(e.id, { ...byId.get(e.id), ...e }));
+    (attention.data ?? []).forEach((e) => byId.set(e.id, e));
+    events.forEach((e) => {
+      if (byId.has(e.id) || ATTENTION.includes(e.status as (typeof ATTENTION)[number])) byId.set(e.id, e);
+    });
     return [...byId.values()]
-      .filter((e) => ATTENTION.includes(e.status))
-      .filter((e) => tab === "all" || e.status === tab)
+      .filter((e) => ATTENTION.includes(e.status as (typeof ATTENTION)[number]))
       .sort((a, b) => b.id - a.id);
-  }, [events, older, tab]);
+  }, [attention.data, events]);
 
   const counts = useMemo(() => {
-    const byId = new Map<number, AgentEvent>();
-    [...older, ...events].forEach((e) => byId.set(e.id, e));
-    const c: Record<string, number> = { all: 0 };
-    byId.forEach((e) => {
-      if (ATTENTION.includes(e.status)) {
-        c.all++;
-        c[e.status] = (c[e.status] ?? 0) + 1;
-      }
-    });
+    const c: Record<Tab, number> = { all: all.length, escalated: 0, draft: 0, error: 0 };
+    all.forEach((e) => { c[e.status as Exclude<Tab, "all">]++; });
     return c;
-  }, [events, older]);
+  }, [all]);
+
+  const items = tab === "all" ? all : all.filter((e) => e.status === (tab as Status));
 
   return (
-    <div className="pb-10">
-      <PageHeader title="Inbox" subtitle="Messages and comments that are waiting for you: escalations, drafts to approve and failed actions." />
-      <div className="px-6 lg:px-8">
-        <div className="mb-4 flex gap-1 rounded-lg border border-line bg-panel p-1 text-sm sm:w-fit">
-          {TABS.map((t) => (
-            <button key={t.key} onClick={() => setTab(t.key)}
-              className={cx("flex-1 rounded-md px-3 py-1.5 transition-colors sm:flex-none",
-                tab === t.key ? "bg-white/[0.08] text-ink" : "text-ink-3 hover:text-ink")}>
-              {t.label}
-              <span className="ml-1.5 text-xs text-ink-3">{counts[t.key] ?? 0}</span>
-            </button>
-          ))}
-        </div>
-        <Card>
-          {items.length === 0 ? (
-            <Empty icon={<CheckCircle2 className="size-5" />} title="All caught up"
-              hint="Nothing needs you right now. Escalations and drafts will show up here as they arrive." />
+    <div className="pb-12">
+      <PageHeader title="Inbox" subtitle="Conversations waiting for you: escalations, drafts to approve and actions that failed." />
+      <div className="space-y-4 px-4 lg:px-8">
+        <Segmented label="Filter inbox" value={tab} onChange={setTab}
+          options={TABS.map((t) => ({ ...t, count: counts[t.value] }))} className="w-full sm:w-auto" />
+        <Card className="overflow-hidden">
+          {attention.isPending ? (
+            <EventListSkeleton />
+          ) : items.length === 0 ? (
+            <Empty icon={<CheckCircle2 className="text-good" />} title="All caught up"
+              hint="Nothing needs you right now. Escalations and drafts appear here as they arrive." />
           ) : (
-            <EventList events={items} onOpen={onOpen} />
+            <EventList events={items} />
           )}
         </Card>
       </div>

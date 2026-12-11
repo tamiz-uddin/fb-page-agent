@@ -60,6 +60,9 @@ class Settings:
         # true behind HTTPS (production). Set false only for http://localhost development.
         self.cookie_secure = os.environ.get("COOKIE_SECURE", "true").lower() != "false"
         self.database_path = os.environ.get("DATABASE_PATH", "data/agent.db")
+        # PostgreSQL in production, e.g. postgresql+psycopg://user:pass@host:5432/agent.
+        # Empty: a local SQLite file at DATABASE_PATH (development and tests).
+        self.database_url = os.environ.get("DATABASE_URL", "").strip()
         # Stored messages and comments are deleted after this many days (0 = keep forever).
         self.retention_days = int(os.environ.get("RETENTION_DAYS", "30"))
 

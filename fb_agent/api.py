@@ -252,7 +252,9 @@ def _check_health() -> dict:
         out["token"] = {
             "ok": bool(info.get("is_valid")),
             "type": info.get("type"),
-            "expires_at": info.get("expires_at") or None,
+            "expires_at": info.get("expires_at") or None,  # 0 from Meta means the token never expires
+            # Even a non-expiring token stops reading data after this; re-authorise the app before it.
+            "data_access_expires_at": info.get("data_access_expires_at") or None,
             "missing_scopes": sorted(REQUIRED_SCOPES - set(info.get("scopes", []))),
         }
     except Exception as exc:

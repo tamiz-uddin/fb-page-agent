@@ -1,0 +1,62 @@
+import { createRootRoute, createRoute, createRouter, lazyRouteComponent, useNavigate } from "@tanstack/react-router";
+import { AppShell } from "@/components/app/AppShell";
+import type { Channel } from "@/lib/api";
+import { Overview } from "@/pages/Overview";
+
+// ?event=<id> opens a conversation over any page, so links to one can be shared.
+export interface RootSearch {
+  event?: number;
+}
+
+const rootRoute = createRootRoute({
+  validateSearch: (s: Record<string, unknown>): RootSearch => {
+    const id = Number(s.event);
+    return Number.isInteger(id) && id > 0 ? { event: id } : {};
+  },
+  component: AppShell,
+});
+
+export interface ActivitySearch {
+  q?: string;
+  status?: string;
+  channel?: Channel;
+}
+
+const routes = [
+  createRoute({ getParentRoute: () => rootRoute, path: "/", component: Overview }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/inbox", component: lazyRouteComponent(() => import("@/pages/Inbox"), "InboxPage") }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/activity",
+    component: lazyRouteComponent(() => import("@/pages/ActivityPage"), "ActivityPage"),
+    validateSearch: (s: Record<string, unknown>): ActivitySearch => ({
+      ...(typeof s.q === "string" && s.q ? { q: s.q } : {}),
+      ...(typeof s.status === "string" && s.status ? { status: s.status } : {}),
+      ...(s.channel === "messenger" || s.channel === "comment" ? { channel: s.channel } : {}),
+    }),
+  }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/knowledge", component: lazyRouteComponent(() => import("@/pages/Knowledge"), "KnowledgePage") }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/playground", component: lazyRouteComponent(() => import("@/pages/Playground"), "PlaygroundPage") }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: lazyRouteComponent(() => import("@/pages/SettingsPage"), "SettingsPage") }),
+] as const;
+
+export const router = createRouter({
+  routeTree: rootRoute.addChildren(routes),
+  defaultPreload: "intent",
+  scrollRestoration: true,
+});
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router;
+  }
+}
+
+export type AppPath = "/" | "/inbox" | "/activity" | "/knowledge" | "/playground" | "/settings";
+
+/** Open (or with undefined, close) a conversation without leaving the page. */
+export function useOpenEvent() {
+  const navigate = useNavigate();
+  return (id: number | undefined) =>
+    navigate({ to: ".", search: (prev) => ({ ...prev, event: id }) });
+}

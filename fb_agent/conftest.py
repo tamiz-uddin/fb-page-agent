@@ -25,6 +25,7 @@ os.environ.update(
     SESSION_SECRET="test-session-secret",
     COOKIE_SECURE="false",
     DATABASE_PATH=":memory:",
+    DATABASE_URL="",
     RETENTION_DAYS="30",
     KNOWLEDGE_FILE=os.path.join(_tmp, "knowledge.md"),
     STATIC_DIR=os.path.join(_tmp, "no-dist"),

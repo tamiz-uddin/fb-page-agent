@@ -48,14 +48,17 @@ docker run --rm -it -v "$PWD/fb_agent:/w" -w /w python:3.14-slim python auth.py 
 python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Leave `DATABASE_PATH` and `KNOWLEDGE_FILE` alone: Compose sets them to the `/data` volume.
+Leave `DATABASE_URL`, `DATABASE_PATH` and `KNOWLEDGE_FILE` out of `fb_agent/.env`: Compose connects the app to its PostgreSQL container and keeps the knowledge file in the `/data` volume.
 
 Use a long-lived Page access token in production. A User token expires within hours and the agent stops replying when it does. The Settings page in the dashboard shows the token type and expiry.
 
 ## 4. Start it
 
 ```bash
+# .env next to docker-compose.yml (not fb_agent/.env)
 echo "DOMAIN=agent.example.com" > .env
+echo "POSTGRES_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+chmod 600 .env
 docker compose up -d --build
 docker compose logs -f
 ```
@@ -84,15 +87,20 @@ git pull
 docker compose up -d --build
 ```
 
-The database and knowledge file live in the `app-data` volume and survive rebuilds.
+The database lives in the `db-data` volume and the knowledge file in `app-data`; both survive rebuilds. Schema changes run automatically when the app starts.
 
 ## Backups
 
 ```bash
-docker compose exec app python -c "import sqlite3; s=sqlite3.connect('/data/agent.db'); d=sqlite3.connect('/data/backup.db'); s.backup(d)"
-docker compose cp app:/data/backup.db ./agent-backup.db
+docker compose exec -T db pg_dump -U agent -Fc agent > agent-$(date +%F).dump
 docker compose cp app:/data/knowledge.md ./knowledge-backup.md
 ```
+
+Restore with `docker compose exec -T db pg_restore -U agent -d agent --clean < agent-YYYY-MM-DD.dump`. The dumps contain customer messages: keep them encrypted and delete old ones.
+
+### Moving from the earlier SQLite version
+
+Earlier versions kept data in `/data/agent.db`. The new version starts with an empty PostgreSQL database; the old file stays in the `app-data` volume untouched. Message history is deleted after `RETENTION_DAYS` anyway, so most installs can simply start fresh.
 
 ## Security notes
 

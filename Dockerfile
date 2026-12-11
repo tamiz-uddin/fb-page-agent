@@ -17,7 +17,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app/fb_agent
 COPY fb_agent/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY fb_agent/*.py fb_agent/knowledge.md ./
+COPY fb_agent/*.py fb_agent/knowledge.md fb_agent/alembic.ini ./
+COPY fb_agent/migrations ./migrations
 COPY --from=web /web/dist /app/web/dist
 RUN useradd --system --uid 10001 agent && mkdir -p /data && chown agent /data
 USER agent

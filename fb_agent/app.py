@@ -15,6 +15,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -36,6 +37,20 @@ log = logging.getLogger("fb_agent")
 # in its query string, so keep these loggers quiet.
 for _name in ("httpx", "httpcore", "openai", "anthropic"):
     logging.getLogger(_name).setLevel(logging.WARNING)
+
+_SECRET_QUERY = re.compile(r"((?:hub[._]verify_token|access_token)=)[^&\s]+", re.IGNORECASE)
+
+
+class _RedactQuery(logging.Filter):
+    """Meta's webhook handshake puts the verify token in the URL; keep it out of access logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(_SECRET_QUERY.sub(r"\1[redacted]", a) if isinstance(a, str) else a for a in record.args)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_RedactQuery())
 
 MODES = ("auto", "review", "dry_run")
 

@@ -1,88 +1,109 @@
-import { Search, SearchX } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type AgentEvent, type Channel } from "../api";
-import { EventList } from "../components/EventList";
-import { PageHeader } from "../components/Layout";
-import { Button, Card, Empty, STATUS_OPTIONS } from "../components/ui";
-import { useLive } from "../live";
+import { getRouteApi } from "@tanstack/react-router";
+import { Search, SearchX, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { EventList, EventListSkeleton, PageHeader } from "@/components/app/EventList";
+import { STATUS_OPTIONS } from "@/components/app/status";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Empty } from "@/components/ui/misc";
+import { Select } from "@/components/ui/select";
+import { api, type AgentEvent, type Channel } from "@/lib/api";
+import { useLive } from "@/lib/live";
+import { useEventsPage, type EventFilter } from "@/lib/queries";
 
+const route = getRouteApi("/activity");
 const PAGE = 50;
 
-export function ActivityPage({ onOpen }: { onOpen: (id: number) => void }) {
+export function ActivityPage() {
+  const search = route.useSearch();
+  const navigate = route.useNavigate();
   const { events: live } = useLive();
-  const [status, setStatus] = useState("");
-  const [channel, setChannel] = useState<Channel | "">("");
-  const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
-  const [rows, setRows] = useState<AgentEvent[]>([]);
+  const [q, setQ] = useState(search.q ?? "");
+  const filter: EventFilter = { status: search.status ?? "", channel: search.channel ?? "", q: search.q ?? "" };
+  const first = useEventsPage(filter);
+  const [older, setOlder] = useState<AgentEvent[]>([]);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [more, setMore] = useState(true);
-  const [loading, setLoading] = useState(false);
 
+  // Filters live in the URL, so a filtered view can be bookmarked or shared.
   useEffect(() => {
-    const t = setTimeout(() => setQuery(q.trim()), 300);
+    const t = setTimeout(() => {
+      const next = q.trim() || undefined;
+      if (next !== search.q) navigate({ search: (p) => ({ ...p, q: next }), replace: true });
+    }, 300);
     return () => clearTimeout(t);
+    // Only the typed text should trigger this; search and navigate change with every keystroke's URL update.
   }, [q]);
 
-  const load = useCallback(async (before?: number) => {
-    setLoading(true);
-    try {
-      const page = await api.events({ status, channel, q: query, before_id: before, limit: PAGE });
-      setRows((prev) => (before ? [...prev, ...page] : page));
-      setMore(page.length === PAGE);
-    } finally {
-      setLoading(false);
-    }
-  }, [status, channel, query]);
+  useEffect(() => {
+    setOlder([]);
+    setMore(true);
+  }, [filter.status, filter.channel, filter.q]);
 
   useEffect(() => {
-    load().catch(() => {});
-  }, [load]);
+    if (first.data) setMore(first.data.length === PAGE);
+  }, [first.data]);
 
-  // Merge live updates into the loaded rows when no filter would exclude them.
-  const merged = useMemo(() => {
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    const filtered = !status && !channel && !query;
+  const rows = useMemo(() => {
+    const byId = new Map<number, AgentEvent>();
+    [...(first.data ?? []), ...older].forEach((r) => byId.set(r.id, r));
+    const unfiltered = !filter.status && !filter.channel && !filter.q;
+    const newest = first.data?.[0]?.id ?? 0;
     live.forEach((e) => {
-      if (byId.has(e.id)) byId.set(e.id, e);
-      else if (filtered && rows.length && e.id > rows[0].id) byId.set(e.id, e);
+      if (byId.has(e.id) || (unfiltered && e.id > newest)) byId.set(e.id, e);
     });
     return [...byId.values()].sort((a, b) => b.id - a.id);
-  }, [rows, live, status, channel, query]);
+  }, [first.data, older, live, filter.status, filter.channel, filter.q]);
+
+  async function loadOlder() {
+    const last = rows[rows.length - 1];
+    if (!last) return;
+    setLoadingMore(true);
+    try {
+      const page = await api.events({ ...filter, before_id: last.id, limit: PAGE });
+      setOlder((o) => [...o, ...page]);
+      setMore(page.length === PAGE);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  const filtered = Boolean(filter.status || filter.channel || filter.q);
 
   return (
-    <div className="pb-10">
-      <PageHeader title="Activity" subtitle="Every message and comment the agent has seen, with what it did." />
-      <div className="space-y-4 px-6 lg:px-8">
+    <div className="pb-12">
+      <PageHeader title="Activity" subtitle="Every message and comment the agent has seen, and what it did with each." />
+      <div className="space-y-4 px-4 lg:px-8">
         <div className="flex flex-wrap items-center gap-2">
-          <label className="relative min-w-56 flex-1 sm:flex-none">
+          <label className="relative min-w-60 flex-1 sm:max-w-sm">
             <span className="sr-only">Search</span>
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search text, replies, names"
-              className="h-9 w-full rounded-lg border border-line bg-panel pl-9 pr-3 text-sm outline-none placeholder:text-ink-3 focus:border-accent sm:w-72" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search messages, replies, names" className="pl-9" />
           </label>
-          <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status"
-            className="h-9 rounded-lg border border-line bg-panel px-3 text-sm text-ink outline-none focus:border-accent">
-            <option value="">All statuses</option>
-            {STATUS_OPTIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-          </select>
-          <select value={channel} onChange={(e) => setChannel(e.target.value as Channel | "")} aria-label="Channel"
-            className="h-9 rounded-lg border border-line bg-panel px-3 text-sm text-ink outline-none focus:border-accent">
-            <option value="">All channels</option>
-            <option value="messenger">Messenger</option>
-            <option value="comment">Comments</option>
-          </select>
+          <Select label="Status" value={search.status ?? "all"} className="w-44"
+            onChange={(v) => navigate({ search: (p) => ({ ...p, status: v === "all" ? undefined : v }) })}
+            options={[{ value: "all", label: "All statuses" }, ...STATUS_OPTIONS]} />
+          <Select label="Channel" value={search.channel ?? "all"} className="w-40"
+            onChange={(v) => navigate({ search: (p) => ({ ...p, channel: v === "all" ? undefined : (v as Channel) }) })}
+            options={[{ value: "all", label: "All channels" }, { value: "messenger", label: "Messenger" }, { value: "comment", label: "Comments" }]} />
+          {filtered && (
+            <Button variant="ghost" size="sm" icon={<X />} onClick={() => { setQ(""); navigate({ search: {} }); }}>Clear</Button>
+          )}
         </div>
-        <Card>
-          {merged.length === 0 && !loading ? (
-            <Empty icon={<SearchX className="size-5" />} title="Nothing found"
-              hint={status || channel || query ? "Try a different filter." : "No messages or comments yet."} />
+        <Card className="overflow-hidden">
+          {first.isPending ? (
+            <EventListSkeleton rows={8} />
+          ) : rows.length === 0 ? (
+            <Empty icon={<SearchX />} title="Nothing found"
+              hint={filtered ? "Try a different search or filter." : "No messages or comments yet."} />
           ) : (
-            <EventList events={merged} onOpen={onOpen} />
+            <EventList events={rows} />
           )}
         </Card>
-        {more && merged.length > 0 && (
+        {more && rows.length >= PAGE && (
           <div className="flex justify-center">
-            <Button size="sm" loading={loading} onClick={() => load(merged[merged.length - 1].id)}>Load older</Button>
+            <Button size="sm" loading={loadingMore} onClick={loadOlder}>Load older</Button>
           </div>
         )}
       </div>

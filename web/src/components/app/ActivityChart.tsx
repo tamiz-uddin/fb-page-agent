@@ -2,8 +2,8 @@
 // Series colours are validated for the dark panel surface; a legend and a
 // table toggle carry identity and values so colour is never the only cue.
 import { useMemo, useState } from "react";
-import type { Stats } from "../api";
-import { cx } from "./ui";
+import type { Stats } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 const W = 720;
 const H = 200;
@@ -49,13 +49,13 @@ export function ActivityChart({ data }: { data: Stats["hourly_24h"] }) {
             </span>
           ))}
         </div>
-        <button onClick={() => setTable((t) => !t)} className="text-xs text-ink-3 hover:text-ink">
+        <button onClick={() => setTable((t) => !t)} className="rounded-md px-2 py-1 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink">
           {table ? "Show chart" : "Show table"}
         </button>
       </div>
 
       {table ? (
-        <div className="max-h-56 overflow-y-auto rounded-lg ring-1 ring-line">
+        <div className="max-h-56 overflow-y-auto rounded-lg border border-line">
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-panel-2 text-ink-3">
               <tr><th className="px-3 py-2 text-left font-medium">Hour</th><th className="px-3 py-2 text-right font-medium">Messenger</th><th className="px-3 py-2 text-right font-medium">Comments</th></tr>
@@ -77,8 +77,8 @@ export function ActivityChart({ data }: { data: Stats["hourly_24h"] }) {
             aria-label={`Messages and comments per hour, last 24 hours: ${total} in total`}>
             {ticks.map((t) => (
               <g key={t}>
-                <line x1={PAD.left} x2={W - PAD.right} y1={y(t)} y2={y(t)} stroke={t === 0 ? "#474747" : "#262a33"} strokeWidth={1} />
-                <text x={PAD.left - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={10} fill="#9c9c9c">{t}</text>
+                <line x1={PAD.left} x2={W - PAD.right} y1={y(t)} y2={y(t)} stroke={t === 0 ? "var(--line-strong)" : "var(--line)"} strokeWidth={1} />
+                <text x={PAD.left - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={10} fill="var(--ink-3)">{t}</text>
               </g>
             ))}
             {data.map((d, i) => {
@@ -102,7 +102,7 @@ export function ActivityChart({ data }: { data: Stats["hourly_24h"] }) {
                     return <path key={g.s.key} d={path} fill={g.s.color} opacity={hover == null || hover === i ? 1 : 0.45} />;
                   })}
                   {i % 4 === 0 && (
-                    <text x={x + barW / 2} y={H - 8} textAnchor="middle" fontSize={10} fill="#9c9c9c">{hourLabel(d.hour_start)}</text>
+                    <text x={x + barW / 2} y={H - 8} textAnchor="middle" fontSize={10} fill="var(--ink-3)">{hourLabel(d.hour_start)}</text>
                   )}
                   <rect x={PAD.left + i * slot} y={PAD.top} width={slot} height={innerH} fill="transparent"
                     onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} />
@@ -112,7 +112,7 @@ export function ActivityChart({ data }: { data: Stats["hourly_24h"] }) {
           </svg>
           {hover != null && (
             <div
-              className={cx("pointer-events-none absolute top-0 z-10 rounded-lg border border-line-strong bg-panel-2 px-3 py-2 text-xs shadow-xl")}
+              className={cn("pointer-events-none absolute top-0 z-10 rounded-lg border border-line-strong bg-panel px-3 py-2 text-xs shadow-pop")}
               style={{ left: `${((PAD.left + hover * slot + slot / 2) / W) * 100}%`, transform: `translateX(${hover > 16 ? "-105%" : "8px"})` }}
             >
               <p className="mb-1 font-medium text-ink">{hourLabel(data[hover].hour_start)} – {hourLabel(data[hover].hour_start + 3600)}</p>

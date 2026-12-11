@@ -1,9 +1,13 @@
-import { LogIn } from "lucide-react";
+import { ArrowRight, Lock, ShieldCheck } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { api } from "../api";
-import { Button } from "../components/ui";
+import { Button } from "@/components/ui/button";
+import { Input, Label } from "@/components/ui/input";
+import { Alert } from "@/components/ui/misc";
+import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 
-export function Login({ onLogin }: { onLogin: (user: string) => void }) {
+export function Login() {
+  const { signedIn } = useAuth();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -15,7 +19,7 @@ export function Login({ onLogin }: { onLogin: (user: string) => void }) {
     setError(null);
     try {
       const { user } = await api.login(username, password);
-      onLogin(user);
+      signedIn(user);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-in failed");
       setPassword("");
@@ -25,30 +29,35 @@ export function Login({ onLogin }: { onLogin: (user: string) => void }) {
   }
 
   return (
-    <div className="grid min-h-full place-items-center bg-[radial-gradient(ellipse_at_top,rgba(59,130,246,0.12),transparent_60%)] px-4">
-      <form onSubmit={submit} className="w-full max-w-sm rounded-2xl border border-line bg-panel p-7 shadow-2xl">
-        <div className="mb-6 flex items-center gap-3">
-          <div className="grid size-10 place-items-center rounded-xl bg-accent">
-            <svg viewBox="0 0 32 32" className="size-6" aria-hidden><path d="M8 11h16M8 16h11M8 21h7" stroke="white" strokeWidth="2.6" strokeLinecap="round" /></svg>
+    <div className="app-glow relative grid min-h-full place-items-center overflow-hidden px-4 py-10">
+      <div aria-hidden className="pointer-events-none absolute inset-0 [background-image:radial-gradient(var(--line)_1px,transparent_1px)] [background-size:22px_22px] [mask-image:radial-gradient(ellipse_at_center,black_20%,transparent_70%)]" />
+      <div className="relative w-full max-w-sm">
+        <div className="mb-8 flex flex-col items-center text-center">
+          <div className="relative grid size-12 place-items-center rounded-2xl bg-gradient-to-br from-accent to-violet shadow-pop">
+            <svg viewBox="0 0 32 32" className="size-7" aria-hidden><path d="M8 11h16M8 16h11M8 21h7" stroke="white" strokeWidth="2.6" strokeLinecap="round" /></svg>
+            <span className="absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/20" />
           </div>
-          <div>
-            <h1 className="text-lg font-semibold">Page Agent</h1>
-            <p className="text-xs text-ink-3">Sign in to the dashboard</p>
-          </div>
+          <h1 className="mt-5 text-xl font-semibold tracking-tight">Sign in to Page Agent</h1>
+          <p className="mt-1 text-sm text-ink-3">Your social media assistant</p>
         </div>
-        <label className="block text-xs font-medium text-ink-2">
-          Username
-          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required autoFocus
-            className="mt-1.5 h-10 w-full rounded-lg border border-line bg-panel-2 px-3 text-sm text-ink outline-none focus:border-accent" />
-        </label>
-        <label className="mt-4 block text-xs font-medium text-ink-2">
-          Password
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required
-            className="mt-1.5 h-10 w-full rounded-lg border border-line bg-panel-2 px-3 text-sm text-ink outline-none focus:border-accent" />
-        </label>
-        {error && <p role="alert" className="mt-4 rounded-lg bg-critical/10 px-3 py-2 text-xs text-[#f07172] ring-1 ring-critical/30">{error}</p>}
-        <Button type="submit" variant="primary" loading={busy} className="mt-6 h-10 w-full" icon={<LogIn className="size-4" />}>Sign in</Button>
-      </form>
+        <form onSubmit={submit} className="space-y-4 rounded-2xl border border-line bg-panel/80 p-6 shadow-pop backdrop-blur-xl">
+          <div className="space-y-1.5">
+            <Label htmlFor="username">Username</Label>
+            <Input id="username" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required autoFocus className="h-10" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="password">Password</Label>
+            <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required className="h-10" />
+          </div>
+          {error && <Alert icon={<Lock />}>{error}</Alert>}
+          <Button type="submit" variant="primary" size="lg" loading={busy} className="w-full">
+            Sign in{!busy && <ArrowRight className="size-4" />}
+          </Button>
+        </form>
+        <p className="mt-6 flex items-center justify-center gap-1.5 text-xs text-ink-3">
+          <ShieldCheck className="size-3.5" />Five wrong attempts lock sign-in for 15 minutes
+        </p>
+      </div>
     </div>
   );
 }

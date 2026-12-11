@@ -48,7 +48,10 @@ export interface AppSettings {
 
 export interface Health {
   checked_at: number;
-  token: { ok: boolean; type?: string; expires_at?: number | null; missing_scopes?: string[]; error?: string };
+  token: {
+    ok: boolean; type?: string; expires_at?: number | null; data_access_expires_at?: number | null;
+    missing_scopes?: string[]; error?: string;
+  };
   webhook: { ok: boolean; callback_url?: string; app_fields?: string[]; page_fields?: string[]; error?: string };
   llm: { provider: string; model: string };
 }

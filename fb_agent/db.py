@@ -1,17 +1,25 @@
-"""SQLite store for events (messages/comments and what happened to them) and runtime settings.
+"""Store for events (messages/comments and what happened to them) and runtime settings.
 
-One connection guarded by a lock: webhook work runs in FastAPI's threadpool,
-dashboard requests in the event loop, and volume is low.
+PostgreSQL in production (DATABASE_URL), SQLite for local development and tests
+(DATABASE_PATH). The schema lives in `metadata` below and is created and
+upgraded by the Alembic migrations in ./migrations, which run on startup.
+
+Webhook work runs in FastAPI's threadpool and dashboard requests in the event
+loop. PostgreSQL handles that concurrency itself; SQLite writes are serialised
+with a lock, as before.
 """
-import sqlite3
+import contextlib
 import threading
 import time
 from pathlib import Path
 
-from config import settings
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.engine import Engine
+from sqlalchemy.pool import StaticPool
 
-_lock = threading.Lock()
-_conn: sqlite3.Connection | None = None
+from config import settings
 
 # Event statuses
 THINKING = "thinking"      # LLM is deciding
@@ -25,66 +33,125 @@ ERROR = "error"            # posting or deciding failed
 RESOLVED = "resolved"      # a human dealt with it
 NEEDS_ATTENTION = (ESCALATED, DRAFT, ERROR)
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    created_at REAL NOT NULL,
-    updated_at REAL NOT NULL,
-    channel TEXT NOT NULL,              -- messenger | comment
-    external_id TEXT NOT NULL UNIQUE,   -- message mid or comment id
-    sender_id TEXT,
-    sender_name TEXT,
-    post_id TEXT,
-    text TEXT,
-    action TEXT,                        -- reply | hide | escalate | ignore
-    reply TEXT,
-    reason TEXT,
-    status TEXT NOT NULL,
-    latency_ms INTEGER,
-    error TEXT,
-    handled_by TEXT                     -- agent | <admin username>
-);
-CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at);
-CREATE INDEX IF NOT EXISTS idx_events_status ON events(status);
-CREATE INDEX IF NOT EXISTS idx_events_sender ON events(sender_id);
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-"""
+metadata = sa.MetaData()
 
-COLUMNS = (
-    "id", "created_at", "updated_at", "channel", "external_id", "sender_id", "sender_name",
-    "post_id", "text", "action", "reply", "reason", "status", "latency_ms", "error", "handled_by",
+events = sa.Table(
+    "events",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("created_at", sa.Double, nullable=False),
+    sa.Column("updated_at", sa.Double, nullable=False),
+    sa.Column("channel", sa.String(20), nullable=False),          # messenger | comment
+    sa.Column("external_id", sa.String(255), nullable=False, unique=True),  # message mid or comment id
+    sa.Column("sender_id", sa.String(64)),
+    sa.Column("sender_name", sa.String(255)),
+    sa.Column("post_id", sa.String(128)),
+    sa.Column("text", sa.Text),
+    sa.Column("action", sa.String(20)),                           # reply | hide | escalate | ignore
+    sa.Column("reply", sa.Text),
+    sa.Column("reason", sa.Text),
+    sa.Column("status", sa.String(20), nullable=False),
+    sa.Column("latency_ms", sa.Integer),
+    sa.Column("error", sa.Text),
+    sa.Column("handled_by", sa.String(100)),                      # agent | <admin username>
+    sa.Index("idx_events_created", "created_at"),
+    sa.Index("idx_events_status", "status"),
+    sa.Index("idx_events_sender", "sender_id"),
+    sqlite_autoincrement=True,  # never reuse ids: the dashboard orders by id
 )
+
+settings_table = sa.Table(
+    "settings",
+    metadata,
+    sa.Column("key", sa.String(100), primary_key=True),
+    sa.Column("value", sa.Text, nullable=False),
+)
+
+COLUMNS = tuple(c.name for c in events.columns)
+
+_engine: Engine | None = None
+_sqlite_lock = threading.Lock()
+
+
+def _url(path: str | None) -> str:
+    if path is None and settings.database_url:
+        return settings.database_url
+    path = path or settings.database_path
+    if path == ":memory:":
+        return "sqlite+pysqlite:///:memory:"
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    return f"sqlite+pysqlite:///{Path(path).resolve()}"
 
 
 def init(path: str | None = None) -> None:
-    global _conn
-    path = path or settings.database_path
-    if path != ":memory:":
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-    _conn = sqlite3.connect(path, check_same_thread=False)
-    _conn.row_factory = sqlite3.Row
-    _conn.execute("PRAGMA journal_mode=WAL")
-    _conn.executescript(SCHEMA)
-    _conn.commit()
+    """Connect and bring the schema up to date. `path` forces a SQLite file (or ":memory:")."""
+    global _engine
+    url = _url(path)
+    if url.startswith("sqlite"):
+        kwargs: dict = {"connect_args": {"check_same_thread": False, "timeout": 15}}
+        if url.endswith(":memory:"):
+            kwargs["poolclass"] = StaticPool  # one shared in-memory database
+        engine = sa.create_engine(url, **kwargs)
+
+        @sa.event.listens_for(engine, "connect")
+        def _pragmas(dbapi_conn, _record):
+            cur = dbapi_conn.cursor()
+            if not url.endswith(":memory:"):
+                cur.execute("PRAGMA journal_mode=WAL")
+            cur.execute("PRAGMA busy_timeout=15000")
+            cur.close()
+    else:
+        engine = sa.create_engine(url, pool_pre_ping=True, pool_size=5, max_overflow=5)
+
+    if _engine is not None:
+        _engine.dispose()
+    _engine = engine
+    _migrate(engine)
 
 
-def _row(r: sqlite3.Row | None) -> dict | None:
-    return dict(r) if r else None
+def _migrate(engine: Engine) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(__file__).resolve().parent / "migrations"))
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "head")
+
+
+def _is_sqlite() -> bool:
+    return _engine is not None and _engine.dialect.name == "sqlite"
+
+
+@contextlib.contextmanager
+def _tx():
+    """A transaction; SQLite writers take turns."""
+    if _engine is None:
+        raise RuntimeError("db.init() has not been called")
+    lock = _sqlite_lock if _is_sqlite() else contextlib.nullcontext()
+    with lock, _engine.begin() as conn:
+        yield conn
+
+
+def _row(r) -> dict | None:
+    return dict(r._mapping) if r is not None else None
+
+
+def _select_event(conn, event_id: int) -> dict | None:
+    return _row(conn.execute(sa.select(events).where(events.c.id == event_id)).first())
 
 
 def insert_event(**fields) -> dict | None:
     """Insert a new event. Returns None if external_id was already seen (Meta retry)."""
     now = time.time()
     fields = {"created_at": now, "updated_at": now, **fields}
-    keys = ",".join(fields)
-    marks = ",".join("?" for _ in fields)
-    with _lock:
-        try:
-            cur = _conn.execute(f"INSERT INTO events ({keys}) VALUES ({marks})", tuple(fields.values()))
-        except sqlite3.IntegrityError:
-            return None
-        _conn.commit()
-        return _row(_conn.execute("SELECT * FROM events WHERE id=?", (cur.lastrowid,)).fetchone())
+    try:
+        with _tx() as conn:
+            new_id = conn.execute(sa.insert(events).values(**fields).returning(events.c.id)).scalar_one()
+            return _select_event(conn, new_id)
+    except sa.exc.IntegrityError:
+        return None
 
 
 def update_event(event_id: int, **fields) -> dict | None:
@@ -92,16 +159,14 @@ def update_event(event_id: int, **fields) -> dict | None:
     unknown = set(fields) - set(COLUMNS)
     if unknown:
         raise ValueError(f"Unknown columns: {unknown}")
-    sets = ",".join(f"{k}=?" for k in fields)
-    with _lock:
-        _conn.execute(f"UPDATE events SET {sets} WHERE id=?", (*fields.values(), event_id))
-        _conn.commit()
-        return _row(_conn.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone())
+    with _tx() as conn:
+        conn.execute(sa.update(events).where(events.c.id == event_id).values(**fields))
+        return _select_event(conn, event_id)
 
 
 def get_event(event_id: int) -> dict | None:
-    with _lock:
-        return _row(_conn.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone())
+    with _tx() as conn:
+        return _select_event(conn, event_id)
 
 
 def list_events(
@@ -112,65 +177,62 @@ def list_events(
     before_id: int | None = None,
     limit: int = 50,
 ) -> list[dict]:
-    where, args = [], []
+    stmt = sa.select(events)
     if status:
-        where.append(f"status IN ({','.join('?' for _ in status)})")
-        args += status
+        stmt = stmt.where(events.c.status.in_(status))
     if channel:
-        where.append("channel=?")
-        args.append(channel)
+        stmt = stmt.where(events.c.channel == channel)
     if sender_id:
-        where.append("sender_id=?")
-        args.append(sender_id)
+        stmt = stmt.where(events.c.sender_id == sender_id)
     if q:
-        where.append("(text LIKE ? OR reply LIKE ? OR reason LIKE ? OR sender_name LIKE ?)")
-        args += [f"%{q}%"] * 4
+        stmt = stmt.where(sa.or_(*(
+            col.icontains(q, autoescape=True)
+            for col in (events.c.text, events.c.reply, events.c.reason, events.c.sender_name)
+        )))
     if before_id:
-        where.append("id<?")
-        args.append(before_id)
-    sql = "SELECT * FROM events"
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY id DESC LIMIT ?"
-    args.append(max(1, min(limit, 200)))
-    with _lock:
-        return [dict(r) for r in _conn.execute(sql, args).fetchall()]
+        stmt = stmt.where(events.c.id < before_id)
+    stmt = stmt.order_by(events.c.id.desc()).limit(max(1, min(limit, 200)))
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(stmt)]
+
+
+def _hour_bucket(since: float):
+    """Whole hours since `since`. CAST truncates in SQLite but rounds in PostgreSQL."""
+    hours = (events.c.created_at - since) / 3600
+    if not _is_sqlite():
+        hours = sa.func.floor(hours)
+    return sa.cast(hours, sa.Integer)
 
 
 def stats(now: float | None = None) -> dict:
     now = now or time.time()
     day_ago, week_ago = now - 86400, now - 7 * 86400
-    with _lock:
+    recent = events.c.created_at >= day_ago
+    count = sa.func.count().label("n")
+    bucket = _hour_bucket(day_ago).label("h")
+    with _tx() as conn:
         by_status_24h = {
-            r["status"]: r["n"]
-            for r in _conn.execute(
-                "SELECT status, COUNT(*) n FROM events WHERE created_at>=? GROUP BY status", (day_ago,)
-            )
+            r.status: r.n for r in conn.execute(sa.select(events.c.status, count).where(recent).group_by(events.c.status))
         }
         by_channel_24h = {
-            r["channel"]: r["n"]
-            for r in _conn.execute(
-                "SELECT channel, COUNT(*) n FROM events WHERE created_at>=? GROUP BY channel", (day_ago,)
-            )
+            r.channel: r.n
+            for r in conn.execute(sa.select(events.c.channel, count).where(recent).group_by(events.c.channel))
         }
-        total_7d = _conn.execute("SELECT COUNT(*) FROM events WHERE created_at>=?", (week_ago,)).fetchone()[0]
-        lat = _conn.execute(
-            "SELECT AVG(latency_ms), MAX(latency_ms) FROM events WHERE created_at>=? AND latency_ms IS NOT NULL",
-            (day_ago,),
-        ).fetchone()
-        attention = _conn.execute(
-            f"SELECT COUNT(*) FROM events WHERE status IN ({','.join('?' for _ in NEEDS_ATTENTION)})",
-            NEEDS_ATTENTION,
-        ).fetchone()[0]
-        hourly_rows = _conn.execute(
-            "SELECT CAST((created_at-?)/3600 AS INTEGER) h, channel, COUNT(*) n "
-            "FROM events WHERE created_at>=? GROUP BY h, channel",
-            (day_ago, day_ago),
-        ).fetchall()
+        total_7d = conn.execute(sa.select(sa.func.count()).where(events.c.created_at >= week_ago)).scalar_one()
+        avg_lat, max_lat = conn.execute(
+            sa.select(sa.func.avg(events.c.latency_ms), sa.func.max(events.c.latency_ms))
+            .where(recent, events.c.latency_ms.is_not(None))
+        ).one()
+        attention = conn.execute(
+            sa.select(sa.func.count()).where(events.c.status.in_(NEEDS_ATTENTION))
+        ).scalar_one()
+        hourly_rows = conn.execute(
+            sa.select(bucket, events.c.channel, count).where(recent).group_by(bucket, events.c.channel)
+        ).all()
     hourly = [{"hour_start": day_ago + i * 3600, "messenger": 0, "comment": 0} for i in range(24)]
     for r in hourly_rows:
-        if 0 <= r["h"] < 24:
-            hourly[r["h"]][r["channel"]] = r["n"]
+        if 0 <= r.h < 24 and r.channel in ("messenger", "comment"):
+            hourly[r.h][r.channel] = r.n
     handled = sum(by_status_24h.get(s, 0) for s in (SENT, HIDDEN, IGNORED))
     total_24h = sum(by_status_24h.values())
     return {
@@ -180,8 +242,8 @@ def stats(now: float | None = None) -> dict:
         "by_channel_24h": by_channel_24h,
         "needs_attention": attention,
         "auto_handled_rate_24h": round(handled / total_24h, 3) if total_24h else None,
-        "avg_latency_ms_24h": int(lat[0]) if lat[0] is not None else None,
-        "max_latency_ms_24h": lat[1],
+        "avg_latency_ms_24h": int(avg_lat) if avg_lat is not None else None,
+        "max_latency_ms_24h": max_lat,
         "hourly_24h": hourly,
     }
 
@@ -190,22 +252,26 @@ def purge_older_than(days: int) -> int:
     if days <= 0:
         return 0
     cutoff = time.time() - days * 86400
-    with _lock:
-        cur = _conn.execute("DELETE FROM events WHERE created_at<?", (cutoff,))
-        _conn.commit()
-        return cur.rowcount
+    with _tx() as conn:
+        return conn.execute(sa.delete(events).where(events.c.created_at < cutoff)).rowcount
 
 
 def get_setting(key: str, default: str | None = None) -> str | None:
-    with _lock:
-        r = _conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-    return r["value"] if r else default
+    with _tx() as conn:
+        value = conn.execute(sa.select(settings_table.c.value).where(settings_table.c.key == key)).scalar()
+    return value if value is not None else default
 
 
 def set_setting(key: str, value: str) -> None:
-    with _lock:
-        _conn.execute(
-            "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (key, value),
-        )
-        _conn.commit()
+    insert = sqlite_insert if _is_sqlite() else pg_insert
+    stmt = insert(settings_table).values(key=key, value=value)
+    stmt = stmt.on_conflict_do_update(index_elements=["key"], set_={"value": stmt.excluded.value})
+    with _tx() as conn:
+        conn.execute(stmt)
+
+
+def clear_all() -> None:
+    """Delete every row (tests only)."""
+    with _tx() as conn:
+        conn.execute(sa.delete(events))
+        conn.execute(sa.delete(settings_table))

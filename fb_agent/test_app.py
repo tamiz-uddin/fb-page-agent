@@ -43,11 +43,11 @@ def client(monkeypatch):
     monkeypatch.setattr(s, "admin_password_hash", os.environ["ADMIN_PASSWORD_HASH"])
     monkeypatch.setattr(s, "knowledge_file", os.path.join(_tmp, "knowledge.md"))
     monkeypatch.setattr(s, "database_path", ":memory:")
+    monkeypatch.setattr(s, "database_url", "")
     monkeypatch.setattr(s, "dry_run", False)
     auth._failures.clear()
     with TestClient(app_module.app) as c:
-        db._conn.execute("DELETE FROM events")
-        db._conn.execute("DELETE FROM settings")
+        db.clear_all()
         yield c
 
 
@@ -221,3 +221,14 @@ def test_security_headers(client):
 
 def test_healthz_is_public(client):
     assert client.get("/healthz").json() == {"ok": True}
+
+
+def test_access_log_redacts_verify_token():
+    import logging
+
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', (
+        "1.2.3.4", "GET", "/webhook?hub.mode=subscribe&hub.verify_token=s3cret&hub_verify_token=s3cret&hub.challenge=1",
+        "1.1", 200), None)
+    app_module._RedactQuery().filter(record)
+    assert "s3cret" not in record.getMessage()
+    assert "hub.challenge=1" in record.getMessage()
