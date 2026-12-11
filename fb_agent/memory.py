@@ -31,6 +31,7 @@ def context_for(platform: str, sender_id: str | None, channel: str) -> str:
     if not contact or channel != "dm":
         return ""  # never personal details in public comment threads
     lines = [f"Name: {contact['name']}" if contact.get("name") else None,
+             f"Relationship to the owner: {contact['relationship']}" if contact.get("relationship") else None,
              f"Messages so far: {contact['message_count']}",
              f"Tags: {contact['tags']}" if contact.get("tags") else None,
              f"Owner's notes: {contact['notes']}" if contact.get("notes") else None,

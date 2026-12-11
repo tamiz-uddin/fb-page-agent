@@ -318,6 +318,24 @@ def put_knowledge(body: KnowledgeBody, _: str = User) -> dict:
     return {"content": body.content, "updated_at": path.stat().st_mtime}
 
 
+@router.get("/pretraining")
+def get_pretraining(_: str = User) -> dict:
+    """The built-in pretraining pack (pretraining.md), editable like knowledge."""
+    path = Path(settings.pretraining_file)
+    content = path.read_text(encoding="utf-8") if path.exists() else ""
+    return {"content": content, "updated_at": path.stat().st_mtime if path.exists() else None}
+
+
+@router.put("/pretraining")
+def put_pretraining(body: KnowledgeBody, _: str = User) -> dict:
+    path = Path(settings.pretraining_file)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(body.content, encoding="utf-8")
+    tmp.replace(path)
+    return {"content": body.content, "updated_at": path.stat().st_mtime}
+
+
 async def _page(fn, *args):
     from fb_client import GraphError
 
@@ -671,6 +689,7 @@ class PersonBody(BaseModel):
     tags: list[str] | None = Field(default=None, max_length=20)
     notes: str | None = Field(default=None, max_length=4000)
     summary: str | None = Field(default=None, max_length=1000)
+    relationship: Literal["partner", "family", "friend", "colleague", "other", ""] | None = None
 
 
 @router.patch("/people/{contact_id}")

@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Avatar, Empty, Skeleton } from "@/components/ui/misc";
-import { api, avatarUrl, type Contact } from "@/lib/api";
+import { Select } from "@/components/ui/select";
+import { api, avatarUrl, type Contact, type Relationship } from "@/lib/api";
 import { shortDate, timeAgo } from "@/lib/format";
 import { keys } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -17,6 +18,16 @@ import { useOpenEvent } from "@/router";
 
 const displayName = (c: Pick<Contact, "name" | "sender_id">) => c.name || `Person …${c.sender_id.slice(-4)}`;
 const tagList = (tags: string) => tags.split(",").map((t) => t.trim()).filter(Boolean);
+
+const RELATIONSHIPS: { value: Relationship | "unset"; label: string }[] = [
+  { value: "unset", label: "Not set" },
+  { value: "partner", label: "Partner / girlfriend" },
+  { value: "family", label: "Family" },
+  { value: "friend", label: "Friend" },
+  { value: "colleague", label: "Colleague" },
+  { value: "other", label: "Other" },
+];
+const RELATIONSHIP_LABEL: Record<string, string> = Object.fromEntries(RELATIONSHIPS.map((r) => [r.value, r.label]));
 
 export function PeoplePage() {
   const [q, setQ] = useState("");
@@ -94,12 +105,15 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
   const qc = useQueryClient();
   const openEvent = useOpenEvent();
   const detail = useQuery({ queryKey: keys.person(id), queryFn: () => api.person(id) });
-  const [form, setForm] = useState<{ name: string; tags: string; notes: string; summary: string } | null>(null);
+  const [form, setForm] = useState<{ name: string; tags: string; notes: string; summary: string; relationship: Relationship | "unset" } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const c = detail.data?.contact;
 
   useEffect(() => {
-    if (c && form === null) setForm({ name: c.name ?? "", tags: c.tags.replaceAll(",", ", "), notes: c.notes, summary: c.summary });
+    if (c && form === null) setForm({
+      name: c.name ?? "", tags: c.tags.replaceAll(",", ", "), notes: c.notes, summary: c.summary,
+      relationship: c.relationship || "unset",
+    });
   }, [c, form]);
 
   const invalidate = () => {
@@ -110,6 +124,7 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
     mutationFn: () => api.updatePerson(id, {
       name: form!.name, notes: form!.notes, summary: form!.summary,
       tags: form!.tags.split(",").map((t) => t.trim()).filter(Boolean),
+      relationship: form!.relationship === "unset" ? "" : form!.relationship,
     }),
     onSuccess: () => { invalidate(); toast.success("Saved"); },
     onError: (e: Error) => toast.error(e.message),
@@ -157,7 +172,8 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
     return <Card className="space-y-3 p-5"><Skeleton className="h-8 w-48" /><Skeleton className="h-24 w-full" /></Card>;
   }
   const dirty = form.name !== (c.name ?? "") || form.notes !== c.notes || form.summary !== c.summary
-    || form.tags.split(",").map((t) => t.trim()).filter(Boolean).join(",") !== c.tags;
+    || form.tags.split(",").map((t) => t.trim()).filter(Boolean).join(",") !== c.tags
+    || form.relationship !== (c.relationship || "unset");
 
   return (
     <div className="min-w-0 space-y-6">
@@ -168,6 +184,11 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
             <h2 className="truncate text-base font-semibold">{displayName(c)}</h2>
             <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-ink-3">
               <PlatformTag platform={c.platform} />
+              {c.relationship && (
+                <span className="rounded-full bg-accent/12 px-2 py-0.5 text-[11px] text-accent">
+                  {RELATIONSHIP_LABEL[c.relationship] ?? c.relationship}
+                </span>
+              )}
               <span>{c.message_count} message{c.message_count === 1 ? "" : "s"}</span>
               <span>· first {shortDate(c.first_seen)}</span>
               <span>· last {timeAgo(c.last_seen)}</span>
@@ -185,6 +206,12 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
           <div className="space-y-1.5">
             <Label htmlFor="p-name">Name</Label>
             <Input id="p-name" value={form.name} maxLength={255} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Relationship to you</Label>
+            <Select label="Relationship to you" value={form.relationship} className="w-full"
+              onChange={(v) => setForm({ ...form, relationship: v })} options={RELATIONSHIPS} />
+            <p className="text-xs text-ink-3">The agent picks its tone from this (friend, family, partner …) in personal mode.</p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="p-tags">Tags (comma separated)</Label>

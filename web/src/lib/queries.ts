@@ -16,6 +16,7 @@ export const keys = {
   legal: ["legal"] as const,
   health: ["health"] as const,
   knowledge: ["knowledge"] as const,
+  pretraining: ["pretraining"] as const,
   security: ["security"] as const,
   telegram: ["telegram"] as const,
   voice: ["voice"] as const,

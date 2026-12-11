@@ -71,6 +71,11 @@ you?" always come to you. Three things make it sound like you:
    one message per line, `them:` / `me:`, or a JSON list) and/or reply to a few
    messages yourself — every reply you send becomes a style example. "Learn now"
    rebuilds the style profile from them (also automatic every 10 new replies).
+   There is also a built-in **pretraining pack** (`pretraining.md`, editable on the
+   Training page): relationship playbooks (friend, girlfriend, bhai/bon, elders,
+   colleagues), Bangla/Banglish/English matching, light-flirt boundaries and
+   conversation-craft guidance. It is sent with every personal-mode message;
+   your voice profile and examples decide the exact wording.
 3. **Per-person memory**: after each DM exchange the agent refreshes what it
    remembers about that person (edit/delete on the People page).
 

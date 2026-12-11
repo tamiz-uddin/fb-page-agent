@@ -42,6 +42,8 @@ export interface Turn {
   text: string;
 }
 
+export type Relationship = "partner" | "family" | "friend" | "colleague" | "other" | "";
+
 export interface Contact {
   id: number;
   platform: Platform;
@@ -53,6 +55,7 @@ export interface Contact {
   tags: string;
   notes: string;
   summary: string;
+  relationship: Relationship;
   updated_at: number;
 }
 
@@ -372,6 +375,9 @@ export const api = {
   knowledge: () => request<{ content: string; updated_at: number | null }>("GET", "/knowledge"),
   saveKnowledge: (content: string) =>
     request<{ content: string; updated_at: number }>("PUT", "/knowledge", { content }),
+  pretraining: () => request<{ content: string; updated_at: number | null }>("GET", "/pretraining"),
+  savePretraining: (content: string) =>
+    request<{ content: string; updated_at: number }>("PUT", "/pretraining", { content }),
   playground: (channel: Channel, text: string, opts: { useTraining?: boolean; history?: Turn[] } = {}) =>
     request<Decision>("POST", "/playground", {
       channel, text, platform: "facebook", use_voice: opts.useTraining ?? true, history: opts.history ?? [],
@@ -396,7 +402,7 @@ export const api = {
     return request<Contact[]>("GET", `/people?${qs}`);
   },
   person: (id: number) => request<{ contact: Contact; facts: Fact[]; events: AgentEvent[] }>("GET", `/people/${id}`),
-  updatePerson: (id: number, body: { name?: string; tags?: string[]; notes?: string; summary?: string }) =>
+  updatePerson: (id: number, body: { name?: string; tags?: string[]; notes?: string; summary?: string; relationship?: string }) =>
     request<Contact>("PATCH", `/people/${id}`, body),
   refreshPerson: (id: number) => request<Contact>("POST", `/people/${id}/refresh`),
   forgetPerson: (id: number) => request<{ ok: boolean }>("DELETE", `/people/${id}`),

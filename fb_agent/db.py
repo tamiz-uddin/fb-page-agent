@@ -91,6 +91,7 @@ contacts = sa.Table(
     sa.Column("tags", sa.Text, nullable=False, server_default=""),      # comma separated
     sa.Column("notes", sa.Text, nullable=False, server_default=""),     # written by the owner
     sa.Column("summary", sa.Text, nullable=False, server_default=""),   # written by the assistant
+    sa.Column("relationship", sa.String(20), nullable=False, server_default=""),  # partner | family | friend | colleague | other | ""
     sa.Column("updated_at", sa.Double, nullable=False),
     sa.Column("profile_checked_at", sa.Double),                          # last public-profile lookup
     sa.UniqueConstraint("platform", "sender_id", name="uq_contacts_sender"),
@@ -525,13 +526,17 @@ def list_contacts(q: str | None = None, tag: str | None = None, limit: int = 100
         return [dict(r._mapping) for r in conn.execute(stmt)]
 
 
-CONTACT_EDITABLE = {"name", "tags", "notes", "summary", "profile_checked_at"}
+CONTACT_EDITABLE = {"name", "tags", "notes", "summary", "relationship", "profile_checked_at"}
+
+RELATIONSHIPS = ("partner", "family", "friend", "colleague", "other")
 
 
 def update_contact(contact_id: int, **fields) -> dict | None:
     unknown = set(fields) - CONTACT_EDITABLE
     if unknown:
         raise ValueError(f"Unknown contact fields: {unknown}")
+    if "relationship" in fields and fields["relationship"] not in (*RELATIONSHIPS, ""):
+        raise ValueError(f"Unknown relationship: {fields['relationship']!r}")
     with _tx() as conn:
         conn.execute(sa.update(contacts).where(contacts.c.id == contact_id).values(updated_at=time.time(), **fields))
         return _row(conn.execute(sa.select(contacts).where(contacts.c.id == contact_id)).first())

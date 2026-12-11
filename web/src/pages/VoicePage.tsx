@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AudioLines, Save, Sparkles, Trash2, Upload } from "lucide-react";
+import { AudioLines, BookOpen, Save, Sparkles, Trash2, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app/EventList";
@@ -58,6 +58,20 @@ export function VoicePage() {
     },
     onError: (e: Error) => toast.error(e.message),
   });
+  const pretraining = useQuery({ queryKey: keys.pretraining, queryFn: api.pretraining });
+  const [pack, setPack] = useState<string | null>(null);
+  useEffect(() => {
+    if (pretraining.data && pack === null) setPack(pretraining.data.content);
+  }, [pretraining.data, pack]);
+  const savePack = useMutation({
+    mutationFn: (text: string) => api.savePretraining(text),
+    onSuccess: (p) => {
+      qc.setQueryData(keys.pretraining, p);
+      toast.success("Pretraining saved", { description: "Used from the next message in personal mode." });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const packDirty = pack !== null && pretraining.data && pack !== pretraining.data.content;
 
   const dirty = profile !== null && v && profile !== v.profile;
 
@@ -96,6 +110,20 @@ export function VoicePage() {
               <Textarea value={profile} onChange={(e) => setProfile(e.target.value)} rows={10} maxLength={4000}
                 aria-label="Style profile"
                 placeholder={"- Starts with \"Assalamualaikum\" or \"Hi bhai/apu\"\n- Replies in the customer's language; Banglish when they use it\n- One or two short sentences, no emoji\n- Ends with \"Dhonnobad\""}
+                className="font-mono text-[13px] leading-6" />
+            )}
+          </div>
+        </Card>
+
+        <Card>
+          <CardHeader title="Pretraining pack" icon={<BookOpen />}
+            subtitle="pretraining.md — built-in playbooks for personal mode: tone per relationship (friend, girlfriend, bhai/bon, elders, colleagues), language/script matching (Bangla, Banglish, English), light flirting with hard limits, and how to keep conversations flowing. Sent with every message; your voice profile and examples decide the exact wording. Edit it to match how YOU actually talk."
+            right={<Button size="sm" variant="primary" icon={<Save />} disabled={!packDirty}
+              onClick={() => pack !== null && savePack.mutate(pack)} loading={savePack.isPending}>Save</Button>} />
+          <div className="p-5">
+            {pack === null ? <Skeleton className="h-40 w-full" /> : (
+              <Textarea value={pack} onChange={(e) => setPack(e.target.value)} rows={16} maxLength={100_000}
+                aria-label="Pretraining pack (Markdown)"
                 className="font-mono text-[13px] leading-6" />
             )}
           </div>
