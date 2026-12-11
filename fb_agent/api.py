@@ -18,6 +18,7 @@ import auth
 import bus
 import db
 import fb_client
+import importer
 import autonomy
 import insights
 import legal
@@ -595,8 +596,38 @@ def learn_voice(_: str = User) -> dict:
 
 @router.get("/voice/examples")
 def voice_examples(limit: int = Query(default=30, ge=1, le=200), _: str = User) -> list[dict]:
-    return [{k: e[k] for k in ("id", "created_at", "channel", "platform", "text", "reply", "draft", "handled_by")}
-            for e in db.human_replies(limit)]
+    return [{k: e.get(k) for k in ("id", "created_at", "channel", "platform", "text", "reply", "draft", "handled_by")}
+            | {"source": e["source"]} for e in voice.examples(limit)]
+
+
+class VoiceExampleBody(BaseModel):
+    incoming: str = Field(min_length=1, max_length=2000)
+    reply: str = Field(min_length=1, max_length=2000)
+    draft: str | None = Field(default=None, max_length=2000)
+    channel: Literal["dm", "comment"] = "dm"
+
+
+@router.post("/voice/examples")
+def add_voice_example(body: VoiceExampleBody, _: str = User) -> dict:
+    return db.add_voice_example(body.incoming, body.reply, body.draft, channel=body.channel)
+
+
+class ImportBody(BaseModel):
+    text: str = Field(min_length=1, max_length=200_000)
+    channel: Literal["dm", "comment"] = "dm"
+
+
+@router.post("/voice/examples/import")
+def import_voice_examples(body: ImportBody, _: str = User) -> dict:
+    return importer.import_text(body.text, channel=body.channel)
+
+
+@router.delete("/voice/examples/{example_id}")
+def remove_voice_example(example_id: int, _: str = User) -> dict:
+    """Delete an imported example. Live replies stay: they are activity, not training data."""
+    if not db.delete_voice_example(example_id):
+        raise HTTPException(status_code=404, detail="Not an imported example")
+    return {"ok": True}
 
 
 @router.get("/training")

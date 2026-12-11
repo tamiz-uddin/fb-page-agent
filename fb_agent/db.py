@@ -135,6 +135,20 @@ posts = sa.Table(
     sqlite_autoincrement=True,
 )
 
+voice_examples = sa.Table(
+    "voice_examples",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("platform", sa.String(20), nullable=False, server_default="facebook"),
+    sa.Column("channel", sa.String(20), nullable=False, server_default="dm"),
+    sa.Column("incoming", sa.Text, nullable=False),  # what the other person wrote
+    sa.Column("reply", sa.Text, nullable=False),     # what the owner replied
+    sa.Column("draft", sa.Text),                     # the agent's draft the owner replaced, if any
+    sa.Column("created_at", sa.Double, nullable=False),
+    sa.Index("idx_voice_examples_created", "created_at"),
+    sqlite_autoincrement=True,
+)
+
 COLUMNS = tuple(c.name for c in events.columns)
 
 _engine: Engine | None = None
@@ -400,6 +414,28 @@ def human_replies(limit: int = 500) -> list[dict]:
         return [dict(r._mapping) for r in conn.execute(stmt)]
 
 
+def add_voice_example(incoming: str, reply: str, draft: str | None = None, platform: str = "facebook",
+                      channel: str = "dm", now: float | None = None) -> dict:
+    """One imported example of the owner's voice (a past chat the owner pasted in)."""
+    now = now or time.time()
+    with _tx() as conn:
+        r = conn.execute(sa.insert(voice_examples).values(
+            platform=platform, channel=channel, incoming=incoming, reply=reply, draft=draft, created_at=now))
+        return dict(conn.execute(sa.select(voice_examples).where(voice_examples.c.id == r.inserted_primary_key[0])).first()._mapping)
+
+
+def list_voice_examples(limit: int = 500) -> list[dict]:
+    """Imported voice examples, newest first."""
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(
+            sa.select(voice_examples).order_by(voice_examples.c.id.desc()).limit(limit))]
+
+
+def delete_voice_example(example_id: int) -> bool:
+    with _tx() as conn:
+        return conn.execute(sa.delete(voice_examples).where(voice_examples.c.id == example_id)).rowcount > 0
+
+
 def agent_replies_since(platform: str, sender_id: str, since: float) -> int:
     with _tx() as conn:
         return conn.execute(
@@ -661,6 +697,7 @@ def clear_all() -> None:
         conn.execute(sa.delete(facts))
         conn.execute(sa.delete(contacts))
         conn.execute(sa.delete(posts))
+        conn.execute(sa.delete(voice_examples))
         conn.execute(sa.delete(events))
         conn.execute(sa.delete(settings_table))
 

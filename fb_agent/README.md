@@ -58,6 +58,25 @@ Facebook webhook ─▶ /webhook (signature check, 200 at once)
 - Any Claude error, refusal or unclear case becomes `escalate`.
 - The Page access token is sent in the POST body, never in a URL.
 
+## Personal mode (act as you, not as a business)
+
+Set **scope = "Personal account"** on the Training page. The agent then writes
+as you, to friends, family and your partner: casual, in your own style, never
+like an assistant. Plans, money, arguments, bad news and "is this really
+you?" always come to you. Three things make it sound like you:
+
+1. **About you** (`knowledge.md`, read as `<about_the_owner>`): who you are,
+   the people in your life and what to call them, your rules. Never invented.
+2. **Your voice**: import past chats on the Training page ("Import past chats":
+   one message per line, `them:` / `me:`, or a JSON list) and/or reply to a few
+   messages yourself — every reply you send becomes a style example. "Learn now"
+   rebuilds the style profile from them (also automatic every 10 new replies).
+3. **Per-person memory**: after each DM exchange the agent refreshes what it
+   remembers about that person (edit/delete on the People page).
+
+A business Page instead? Keep scope "conversation"/"business" and copy
+`knowledge.business.example.md` over `knowledge.md`.
+
 ## Dashboard
 
 A real-time web dashboard is served at `/` by the same server:

@@ -92,6 +92,7 @@ export interface VoiceExample {
   reply: string | null;
   draft: string | null;
   handled_by: string | null;
+  source: "live" | "import";
 }
 
 export type TrustRule = "default" | "auto" | "review";
@@ -382,6 +383,11 @@ export const api = {
   saveVoice: (body: { enabled?: boolean; profile?: string }) => request<VoiceStatus>("PUT", "/voice", body),
   learnVoice: () => request<VoiceStatus>("POST", "/voice/learn"),
   voiceExamples: (limit = 30) => request<VoiceExample[]>("GET", `/voice/examples?limit=${limit}`),
+  addVoiceExample: (body: { incoming: string; reply: string; draft?: string; channel?: Channel }) =>
+    request<VoiceExample>("POST", "/voice/examples", body),
+  importVoiceExamples: (text: string, channel: Channel = "dm") =>
+    request<{ added: number; notes: string[] }>("POST", "/voice/examples/import", { text, channel }),
+  deleteVoiceExample: (id: number) => request<{ ok: boolean }>("DELETE", `/voice/examples/${id}`),
 
   people: (params: { q?: string; tag?: string } = {}) => {
     const qs = new URLSearchParams();

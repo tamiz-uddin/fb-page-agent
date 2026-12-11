@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AudioLines, Save, Sparkles } from "lucide-react";
+import { AudioLines, Save, Sparkles, Trash2, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app/EventList";
@@ -38,6 +38,26 @@ export function VoicePage() {
     },
     onError: (e: Error) => toast.error(e.message),
   });
+  const [importText, setImportText] = useState("");
+  const importExamples = useMutation({
+    mutationFn: (text: string) => api.importVoiceExamples(text),
+    onSuccess: (res) => {
+      setImportText("");
+      qc.invalidateQueries({ queryKey: keys.voiceExamples });
+      qc.invalidateQueries({ queryKey: keys.voice });
+      toast.success(res.added ? `Imported ${res.added} example${res.added === 1 ? "" : "s"}` : "Nothing imported",
+        { description: res.notes.join(" · ") || undefined });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const removeExample = useMutation({
+    mutationFn: (id: number) => api.deleteVoiceExample(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.voiceExamples });
+      qc.invalidateQueries({ queryKey: keys.voice });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
 
   const dirty = profile !== null && v && profile !== v.profile;
 
@@ -56,7 +76,7 @@ export function VoicePage() {
         <TrainingCard />
         <h2 className="pt-2 text-sm font-semibold tracking-tight">Your voice</h2>
         <div className="grid gap-4 sm:grid-cols-3">
-          <Stat label="Your replies to learn from" value={v?.examples} />
+          <Stat label="Examples to learn from (live + imported)" value={v?.examples} />
           <Stat label="Drafts you rewrote" value={v?.edits} />
           <Stat label="Profile last learned" value={v ? (v.learned_at ? timeAgo(v.learned_at) : "Never") : undefined} />
         </div>
@@ -82,20 +102,43 @@ export function VoicePage() {
         </Card>
 
         <Card>
+          <CardHeader title="Import past chats" icon={<Upload />}
+            subtitle="Paste an old conversation so the agent learns your style from day one, not just from new replies. One message per line: 'them:' for the other person, 'me:' for you. Put 'draft:' before a 'me:' line to record an assistant draft you rewrote. Or paste a JSON list of {incoming, reply}."
+            right={<Button size="sm" icon={<Upload />} disabled={!importText.trim()} loading={importExamples.isPending}
+              onClick={() => importExamples.mutate(importText)}>Import</Button>} />
+          <div className="p-5">
+            <Textarea value={importText} onChange={(e) => setImportText(e.target.value)} rows={8}
+              aria-label="Paste a past chat"
+              placeholder={"them: assalamualaikum\nme: wa alaikumussalam! kemon acho?\nthem: valo, tui?\nme: ei asi, tumi kemon?"}
+              className="font-mono text-[13px] leading-6" />
+          </div>
+        </Card>
+
+        <Card>
           <CardHeader title="Examples the agent learns from"
-            subtitle="Replies you sent yourself. When you changed the agent's draft, its version is shown crossed out." />
+            subtitle="Replies you sent yourself, plus imported past chats. When you changed the agent's draft, its version is shown crossed out." />
           {examples.isLoading ? <div className="p-5"><Skeleton className="h-20 w-full" /></div>
             : !examples.data?.length ? (
-              <Empty icon={<AudioLines />} title="No replies from you yet"
-                hint="Reply to a few messages from the Inbox or Telegram. Each one becomes an example." />
+              <Empty icon={<AudioLines />} title="No examples yet"
+                hint="Import a past chat above, or reply to a few messages yourself from the Inbox or Telegram. Each one becomes an example." />
             ) : (
               <ul className="divide-y divide-line">
                 {examples.data.map((e) => (
-                  <li key={e.id} className="grid gap-2 px-5 py-3.5 text-sm md:grid-cols-2">
+                  <li key={`${e.source}:${e.id}`} className="grid gap-2 px-5 py-3.5 text-sm md:grid-cols-[1fr_1fr_auto]">
                     <p className="text-ink-2"><span className="text-xs text-ink-3">They wrote · </span>{e.text}</p>
                     <div>
                       {e.draft && <p className="text-ink-3 line-through decoration-ink-3/60">{e.draft}</p>}
                       <p className="text-ink">{e.reply}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] ${e.source === "import" ? "bg-accent/10 text-accent" : "bg-panel-2 text-ink-3"}`}>
+                        {e.source === "import" ? "imported" : "live"}
+                      </span>
+                      {e.source === "import" && (
+                        <button aria-label="Delete example" title="Delete example"
+                          className="rounded p-1 text-ink-3 hover:bg-hover hover:text-critical"
+                          onClick={() => removeExample.mutate(e.id)}><Trash2 className="size-4" /></button>
+                      )}
                     </div>
                   </li>
                 ))}
