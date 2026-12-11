@@ -119,7 +119,7 @@ docker compose up -d --build
 1. **Backend tests**: pytest, including the PostgreSQL test against a throwaway database.
 2. **Dashboard build**: type check and Vite build.
 3. **Docker image**: built on every run. When deploying, it is pushed to `ghcr.io/tamiz-uddin/fb-page-agent`, tagged `sha-<commit>` and `main`.
-4. **Deploy** (only with **Deploy** ticked, only from `main`, and only after everything above passes): copies `docker-compose.yml` and `Caddyfile` to the VPS over SSH, pulls the new image and restarts. The database and `.env` files on the VPS are not touched. Schema migrations run when the app starts.
+4. **Deploy** (only with **Deploy** ticked, only from `main`, and only after everything above passes): copies `docker-compose.yml` and `Caddyfile` to the VPS over SSH, writes `fb_agent/.env` and `.env` from the `ENV_CONTENT` secret, pulls the new image and restarts. The database is not touched. Schema migrations run when the app starts.
 
 ### One-time setup
 
@@ -130,7 +130,7 @@ On the VPS:
 sudo adduser deploy            # sets a password; use 20+ random characters
 sudo usermod -aG docker deploy
 sudo mkdir -p /opt/fb-page-agent/fb_agent && sudo chown -R deploy /opt/fb-page-agent
-# Put .env (POSTGRES_PASSWORD) and fb_agent/.env in /opt/fb-page-agent, as in steps 3 and 4.
+# No .env files needed here: the deploy writes them from GitHub secrets.
 ```
 
 The deploy can sign in with **a password** or **an SSH key**.
@@ -154,18 +154,50 @@ Either way, record the server's host key so the workflow can tell it is talking 
 ssh-keyscan agent.tamiz.pro      # compare with: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the VPS
 ```
 
-In GitHub, open the repository's **Settings > Environments**, create **production**, and optionally add yourself as a required reviewer so each deploy waits for your approval. Add to that environment:
+In GitHub, open the repository's **Settings > Secrets and variables > Actions** and add these as **repository secrets**:
 
-| Type | Name | Value |
-|---|---|---|
-| Secret | `VPS_PASSWORD` | the `deploy` user's password (password sign-in) |
-| Secret | `VPS_SSH_KEY` | or: contents of `deploy_key`, the private half (key sign-in; used if both are set) |
-| Secret | `VPS_KNOWN_HOSTS` | the `ssh-keyscan` output, after checking the fingerprint |
-| Variable | `VPS_HOST` | `agent.tamiz.pro` or the VPS IP |
-| Variable | `VPS_USER` | `deploy` |
-| Variable | `VPS_PORT` | optional, default 22 |
-| Variable | `VPS_APP_DIR` | optional, default `/opt/fb-page-agent` |
-| Variable | `APP_URL` | optional, `https://agent.tamiz.pro`, for the health check |
+| Name | Value |
+|---|---|
+| `VPS_HOST` | `agent.tamiz.pro` or the VPS IP |
+| `VPS_USER` | `deploy` |
+| `VPS_PASSWORD` | the `deploy` user's password (password sign-in) |
+| `VPS_SSH_KEY` | or: contents of `deploy_key`, the private half (key sign-in; used if both are set) |
+| `VPS_KNOWN_HOSTS` | the `ssh-keyscan` output, after checking the fingerprint |
+| `ENV_CONTENT` | the app's whole `.env` (next section) |
+| `VPS_PORT` | optional, default 22 |
+| `VPS_APP_DIR` | optional, default `/opt/fb-page-agent` |
+| `APP_URL` | optional, `https://agent.tamiz.pro`, for the health check |
+
+### App settings: the `ENV_CONTENT` secret
+
+Put the whole contents of the app's `.env` in one repository secret, **`ENV_CONTENT`**. Each deploy writes it to `fb_agent/.env` on the VPS, and copies its `POSTGRES_PASSWORD` (and `APP_PORT`, if set) into the `.env` beside `docker-compose.yml`. Both files are owner-readable only, and the previous version is kept as `.env.bak`.
+
+Start from `fb_agent/.env.example`. It must contain, with values:
+
+```
+FB_APP_ID=
+FB_APP_SECRET=
+FB_VERIFY_TOKEN=
+FB_PAGE_ACCESS_TOKEN=         # the System User token (step 3)
+FB_PAGE_ID=
+ADMIN_USERNAME=
+ADMIN_PASSWORD_HASH=          # output of: python auth.py hash
+SESSION_SECRET=               # python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+POSTGRES_PASSWORD=            # python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+PUBLIC_URL=https://agent.tamiz.pro
+DRY_RUN=false
+```
+
+Optional lines: `TELEGRAM_BOT_TOKEN`, `RETENTION_DAYS`, `APP_PORT`, and the AI provider settings (`LLM_PROVIDER`, `MISTRAL_API_KEY`, `MISTRAL_MODEL`, ...; Settings > AI model in the dashboard can set these instead). Leave out `DATABASE_URL`, `DATABASE_PATH`, `KNOWLEDGE_FILE` and `COOKIE_SECURE`: Compose sets them.
+
+If a required line is missing or empty, the deploy stops before changing anything on the VPS. Wrap any value that contains `$` in single quotes, so Compose does not treat it as a variable.
+
+Two values must stay the same once the app is running:
+
+- **`SESSION_SECRET`** encrypts the stored two-step sign-in secret and the AI keys saved in the dashboard. Changing it makes them unreadable: you would set up two-step sign-in and the AI key again.
+- **`POSTGRES_PASSWORD`** is fixed when the database is first created. Changing it later does not change the database's password, and the app can no longer connect. If the server already has a `.env`, copy its `POSTGRES_PASSWORD` into `ENV_CONTENT` before the first deploy.
+
+GitHub does not show a secret's value after saving it. Keep your own copy somewhere safe, such as a password manager, and to change a setting, paste the whole updated content into `ENV_CONTENT` and run the workflow again with **Deploy** ticked.
 
 With a key, delete `deploy_key` from your computer afterwards. The password or key is only ever read from GitHub's encrypted secrets and is removed from the runner when the job ends. The workflow signs in to the registry on the VPS with its own short-lived token and signs out after pulling, so no registry password is stored there.
 

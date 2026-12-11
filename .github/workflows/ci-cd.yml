@@ -114,9 +114,6 @@ jobs:
     needs: image
     if: inputs.deploy && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment:
-      name: production
-      url: ${{ vars.APP_URL }}
     concurrency:
       group: deploy-production
       cancel-in-progress: false
@@ -124,12 +121,12 @@ jobs:
       contents: read
       packages: read
     env:
-      SSH_HOST: ${{ vars.VPS_HOST }}
-      SSH_USER: ${{ vars.VPS_USER }}
-      SSH_PORT: ${{ vars.VPS_PORT || '22' }}
-      APP_URL: ${{ vars.APP_URL }}
+      SSH_HOST: ${{ secrets.VPS_HOST || vars.VPS_HOST }}
+      SSH_USER: ${{ secrets.VPS_USER || vars.VPS_USER }}
+      SSH_PORT: ${{ secrets.VPS_PORT || vars.VPS_PORT || '22' }}
+      APP_URL: ${{ secrets.APP_URL || vars.APP_URL }}
       REGISTRY_USER: ${{ github.actor }}
-      APP_DIR: ${{ vars.VPS_APP_DIR || '/opt/fb-page-agent' }}
+      APP_DIR: ${{ secrets.VPS_APP_DIR || vars.VPS_APP_DIR || '/opt/fb-page-agent' }}
       APP_IMAGE: ${{ needs.image.outputs.ref }}
     steps:
       - uses: actions/checkout@v7
@@ -145,7 +142,7 @@ jobs:
           [ "$HAS_KEY" = true ] || [ "$HAS_PASSWORD" = true ] || missing="$missing VPS_PASSWORD(or VPS_SSH_KEY)"
           [ "$HAS_HOSTS" = true ] || missing="$missing VPS_KNOWN_HOSTS"
           if [ -n "$missing" ]; then
-            echo "::error::Missing in the production environment:$missing. See DEPLOY.md, Deploys with GitHub Actions."
+            echo "::error::Missing repository secrets (Settings > Secrets and variables > Actions):$missing. See DEPLOY.md, Deploys with GitHub Actions."
             exit 1
           fi
       - name: Set up SSH
@@ -188,8 +185,36 @@ jobs:
           EOF
       - name: Copy Compose and Caddy files
         run: |
-          ssh vps "mkdir -p '$APP_DIR'"
+          ssh vps "mkdir -p '$APP_DIR/fb_agent'"
           scp docker-compose.yml Caddyfile "vps:$APP_DIR/"
+      - name: Write environment files from GitHub secrets
+        env:
+          ENV_CONTENT: ${{ secrets.ENV_CONTENT }}
+        run: |
+          set -o pipefail
+          content=$(printf '%s\n' "$ENV_CONTENT" | tr -d '\r')
+          has() { printf '%s\n' "$content" | grep -qE "^[[:space:]]*(export[[:space:]]+)?$1=[^[:space:]]"; }
+          missing=""
+          for n in FB_APP_ID FB_APP_SECRET FB_VERIFY_TOKEN FB_PAGE_ACCESS_TOKEN FB_PAGE_ID \
+                   ADMIN_USERNAME ADMIN_PASSWORD_HASH SESSION_SECRET POSTGRES_PASSWORD; do
+            has "$n" || missing="$missing $n"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::ENV_CONTENT is empty or lacks:$missing. Nothing on the VPS was changed."
+            exit 1
+          fi
+          # Compose reads POSTGRES_PASSWORD and APP_PORT from the .env beside docker-compose.yml.
+          compose_env=$(printf '%s\n' "$content" | grep -E '^[[:space:]]*(export[[:space:]]+)?(POSTGRES_PASSWORD|APP_PORT)=' | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//')
+          # Sent over SSH stdin (never a command line or a file on the runner), written with
+          # owner-only permissions, previous version kept as .bak, swapped in atomically.
+          put() {
+            ssh vps "set -e; umask 077; cd '$APP_DIR'
+              [ -f '$1' ] && cp -p '$1' '$1.bak' || true
+              cat > '$1.new' && mv '$1.new' '$1'"
+          }
+          printf '%s\n' "$content" | put fb_agent/.env
+          printf '%s\n' "$compose_env" | put .env
+          echo "Wrote fb_agent/.env and .env on the VPS"
       - name: Pull the new image and restart
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -206,7 +231,7 @@ jobs:
             docker image prune -f >/dev/null
             echo \"APP_IMAGE=$APP_IMAGE\" > deployed.txt"
       - name: Health check
-        if: vars.APP_URL != ''
+        if: env.APP_URL != ''
         run: |
           for i in $(seq 1 30); do
             if curl -fsS --max-time 5 "$APP_URL/healthz" >/dev/null; then
