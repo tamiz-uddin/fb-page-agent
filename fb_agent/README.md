@@ -1,0 +1,65 @@
+# Facebook Page Automation Agent
+
+Answers Messenger messages and Page comments with Claude, hides spam comments,
+and flags anything sensitive for a human.
+
+```
+Facebook webhook ─▶ /webhook (signature check, 200 at once)
+                      └─▶ background: Claude decides reply / hide / escalate / ignore
+                                       └─▶ Graph API (skipped while DRY_RUN=true)
+```
+
+| File | Purpose |
+|---|---|
+| `app.py` | Webhook server (FastAPI): verification, signature check, event routing |
+| `agent.py` | One LLM call per event (Claude or OpenAI-compatible), returns a structured decision |
+| `fb_client.py` | Graph API calls: send message, reply to comment, hide comment |
+| `knowledge.md` | Your Page's facts. The agent answers only from this |
+| `config.py` / `.env.example` | Settings from environment variables |
+| `test_app.py` | Offline tests (no real Claude or Facebook calls) |
+
+## Setup
+
+1. Install:
+   ```bash
+   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+   ```
+2. Pick the LLM in `.env`:
+   - Claude: `LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY` (or `ant auth login`).
+   - Any OpenAI-compatible API (OpenAI, OpenRouter, Groq, Ollama, ...):
+     `LLM_PROVIDER=openai`, `OPENAI_API_KEY`, `OPENAI_MODEL`, and
+     `OPENAI_BASE_URL` (empty for OpenAI itself). If the provider rejects JSON
+     mode, set `OPENAI_JSON_MODE=false`; the reply is still validated.
+   Messages and comments from your Page are sent to whichever provider you pick,
+   so check where it stores and processes data.
+3. `cp .env.example .env` and fill in the values (App secret, a verify token
+   you choose, Page access token, Page ID). Keep `DRY_RUN=true` at first.
+4. Fill in `knowledge.md`.
+5. Run the server and expose it over HTTPS (for local testing, ngrok):
+   ```bash
+   .venv/bin/uvicorn app:app --port 8000
+   ngrok http 8000
+   ```
+6. In the Meta app: Use cases > Messenger > Messenger API Settings >
+   Configure webhooks. Callback URL `https://<ngrok-host>/webhook`, Verify token
+   = `FB_VERIFY_TOKEN`. Then subscribe the Page to the `messages` and `feed`
+   fields.
+7. Send a message or comment from an account that has a role on the app. Check
+   the log for the decision. When the decisions look right, set `DRY_RUN=false`.
+
+## Behaviour and safety
+
+- Requests without a valid `X-Hub-Signature-256` are rejected.
+- Retries from Meta are de-duplicated (in memory; resets on restart).
+- The Page's own comments and Messenger echoes are ignored, so it never replies to itself.
+- The model only picks one of four actions; the code carries them out. Hide is
+  reversible (it does not delete).
+- Logs record ids and decisions, not message text.
+- Any Claude error, refusal or unclear case becomes `escalate`.
+- The Page access token is sent in the POST body, never in a URL.
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest -q
+```

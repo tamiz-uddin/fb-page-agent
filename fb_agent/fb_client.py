@@ -1,0 +1,115 @@
+"""Minimal Facebook Graph API client for the actions the agent may take.
+
+Tokens are sent in the POST body or the Authorization header, never in a URL,
+so they do not end up in proxy or server access logs, and they are never logged.
+
+FB_PAGE_ACCESS_TOKEN may hold either a Page token or a User token from Graph
+API Explorer. With a User token, the Page token is looked up at first use and
+kept in memory only.
+"""
+import datetime
+import json
+import logging
+import threading
+
+import httpx
+
+from config import settings
+
+log = logging.getLogger("fb_agent.graph")
+
+_BASE = f"https://graph.facebook.com/{settings.graph_version}"
+_client = httpx.Client(timeout=15.0)
+
+_page_token: str | None = None
+_lock = threading.Lock()
+
+
+def _get(path: str, token: str, params: dict | None = None) -> dict:
+    resp = _client.get(f"{_BASE}/{path}", params=params or {}, headers={"Authorization": f"Bearer {token}"})
+    data = resp.json()
+    if "error" in data:
+        err = data["error"]
+        raise RuntimeError(f"Graph API {path.split('/')[0]} failed: {err.get('code')} {err.get('message', '')[:200]}")
+    return data
+
+
+def inspect_token(token: str) -> dict:
+    """Type, page, scopes and expiry of a token (uses the app token; prints nothing secret)."""
+    app_token = f"{settings.app_id}|{settings.app_secret}"
+    return _get("debug_token", app_token, {"input_token": token})["data"]
+
+
+def page_token() -> str:
+    """The Page access token for FB_PAGE_ID, resolved once and cached in memory."""
+    global _page_token
+    with _lock:
+        if _page_token:
+            return _page_token
+        configured = settings.page_access_token
+        info = inspect_token(configured)
+        if not info.get("is_valid"):
+            raise RuntimeError("FB_PAGE_ACCESS_TOKEN is not valid (expired or revoked)")
+        if info.get("type") == "PAGE":
+            if info.get("profile_id") != settings.page_id:
+                raise RuntimeError("FB_PAGE_ACCESS_TOKEN belongs to a different Page than FB_PAGE_ID")
+            _page_token = configured
+        elif info.get("type") == "USER":
+            data = _get(settings.page_id, configured, {"fields": "access_token,name"})
+            if "access_token" not in data:
+                raise RuntimeError("This user cannot manage FB_PAGE_ID, or pages_show_list is missing")
+            _page_token = data["access_token"]
+            exp = info.get("expires_at")
+            log.warning(
+                "Using a User token: Page token for '%s' derived in memory. It stops working when the "
+                "User token expires (%s). Store a long-lived Page token for production.",
+                data.get("name"),
+                datetime.datetime.fromtimestamp(exp) if exp else "never",
+            )
+        else:
+            raise RuntimeError(f"Unsupported token type: {info.get('type')}")
+        return _page_token
+
+
+def _post(path: str, data: dict) -> dict:
+    data = {**data, "access_token": page_token()}
+    resp = _client.post(f"{_BASE}/{path}", data=data)
+    if resp.is_error:
+        # Graph errors carry a JSON body with message/type/code; no token in it.
+        log.error("Graph API %s failed: %s %s", path, resp.status_code, resp.text[:500])
+        resp.raise_for_status()
+    return resp.json()
+
+
+def subscribe_page(fields: list[str]) -> dict:
+    """Subscribe this app to the Page's webhook fields (e.g. messages, feed)."""
+    return _post(f"{settings.page_id}/subscribed_apps", {"subscribed_fields": ",".join(fields)})
+
+
+def subscribed_fields() -> list[str]:
+    data = _get(f"{settings.page_id}/subscribed_apps", page_token())
+    for app in data.get("data", []):
+        if app.get("id") == settings.app_id:
+            return app.get("subscribed_fields", [])
+    return []
+
+
+def send_message(recipient_psid: str, text: str) -> dict:
+    """Reply in Messenger. messaging_type RESPONSE = answering the user's message."""
+    return _post(
+        "me/messages",
+        {
+            "recipient": json.dumps({"id": recipient_psid}),
+            "messaging_type": "RESPONSE",
+            "message": json.dumps({"text": text[:2000]}),
+        },
+    )
+
+
+def reply_to_comment(comment_id: str, text: str) -> dict:
+    return _post(f"{comment_id}/comments", {"message": text})
+
+
+def hide_comment(comment_id: str) -> dict:
+    """Hide (not delete) a comment: reversible from the Page."""
+    return _post(comment_id, {"is_hidden": "true"})
