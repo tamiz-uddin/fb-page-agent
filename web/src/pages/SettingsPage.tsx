@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app/EventList";
 import { SecurityCard } from "@/components/app/SecurityCard";
+import { TelegramCard } from "@/components/app/TelegramCard";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/misc";
@@ -86,6 +87,7 @@ export function SettingsPage() {
           )}
         </Card>
 
+        <TelegramCard />
         <SecurityCard />
 
         <div className="grid gap-6 lg:grid-cols-2">

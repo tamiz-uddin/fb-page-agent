@@ -66,6 +66,13 @@ export interface Decision {
   latency_ms: number;
 }
 
+export interface TelegramStatus {
+  configured: boolean;
+  connected: boolean;
+  bot_username: string | null;
+  error: string | null;
+}
+
 export interface SecurityStatus {
   two_factor: boolean;
   recovery_codes_left: number;
@@ -138,6 +145,10 @@ export const api = {
     request<Decision>("POST", "/playground", { channel, text, platform }),
 
   security: () => request<SecurityStatus>("GET", "/security"),
+  telegram: () => request<TelegramStatus>("GET", "/telegram"),
+  telegramPair: () => request<{ link: string; expires_at: number }>("POST", "/telegram/pair"),
+  telegramTest: () => request<{ ok: boolean }>("POST", "/telegram/test"),
+  telegramDisconnect: () => request<TelegramStatus>("DELETE", "/telegram"),
   twoFactorSetup: () => request<TwoFactorSetup>("POST", "/security/2fa/setup"),
   twoFactorEnable: (code: string) => request<{ recovery_codes: string[] }>("POST", "/security/2fa/enable", { code }),
   twoFactorDisable: (code: string) => request<{ two_factor: boolean }>("POST", "/security/2fa/disable", { code }),

@@ -82,6 +82,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
           setFresh((s) => (s.has(ev.id) ? s : new Set(s).add(ev.id)));
           upsert(ev);
         }
+        if (type === "telegram") qc.invalidateQueries({ queryKey: keys.telegram });
         if (type === "settings" && data?.mode) {
           qc.setQueryData<AppSettings>(keys.settings, (old) => (old ? { ...old, mode: data.mode as Mode } : old));
         }

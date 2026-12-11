@@ -27,6 +27,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import bus
 import db
+import telegram_bot
 from agent import decide
 from config import settings
 import connectors
@@ -74,9 +75,12 @@ async def _purge_loop() -> None:
 async def lifespan(_app: FastAPI):
     db.init()
     bus.bind_loop(asyncio.get_running_loop())
-    task = asyncio.create_task(_purge_loop())
+    tasks = [asyncio.create_task(_purge_loop())]
+    if telegram_bot.enabled():
+        tasks.append(asyncio.create_task(telegram_bot.poll_forever()))
     yield
-    task.cancel()
+    for task in tasks:
+        task.cancel()
 
 
 app = FastAPI(title="Facebook Page Automation Agent", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -168,6 +172,23 @@ def perform(ev: dict, action: str, reply: str = "") -> None:
         raise ValueError(f"Nothing to perform for action {action!r}")
 
 
+def act(ev: dict, action: str, text: str, by: str) -> dict:
+    """A person's decision (dashboard or Telegram): perform it, record it, tell the dashboard.
+
+    Raises on API errors, leaving the event unchanged.
+    """
+    perform(ev, action, text)
+    updated = db.update_event(
+        ev["id"],
+        status=db.SENT if action == "reply" else db.HIDDEN,
+        reply=text if action == "reply" else ev["reply"],
+        handled_by=by,
+        error=None,
+    )
+    bus.publish("event", updated)
+    return updated
+
+
 def graph_error_text(exc: Exception) -> str:
     response = getattr(exc, "response", None)
     if response is not None:
@@ -214,6 +235,7 @@ def _process(ev: dict) -> None:
     log.info("%s/%s event=%s action=%s status=%s %dms", ev["platform"], ev["channel"], ev["id"], decision.action,
              fields["status"], latency_ms)
     bus.publish("event", updated)
+    telegram_bot.notify(updated)
 
 
 # --------------------------------------------------------------------------- dashboard

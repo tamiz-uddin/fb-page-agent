@@ -18,6 +18,7 @@ import bus
 import db
 import fb_client
 import security
+import telegram_bot
 from agent import decide
 from config import settings
 
@@ -161,17 +162,12 @@ class SendBody(BaseModel):
 
 
 async def _act(ev: dict, action: str, text: str, user: str) -> dict:
-    from app import graph_error_text, perform
+    from app import act, graph_error_text
 
     try:
-        await run_in_threadpool(perform, ev, action, text)
+        return await run_in_threadpool(act, ev, action, text, user)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Facebook rejected it: {graph_error_text(exc)}")
-    status = db.SENT if action == "reply" else db.HIDDEN
-    updated = db.update_event(ev["id"], status=status, reply=text if action == "reply" else ev["reply"],
-                              handled_by=user, error=None)
-    bus.publish("event", updated)
-    return updated
 
 
 @router.post("/events/{event_id}/approve")
@@ -286,6 +282,44 @@ def put_knowledge(body: KnowledgeBody, _: str = User) -> dict:
     tmp.write_text(body.content, encoding="utf-8")
     tmp.replace(path)
     return {"content": body.content, "updated_at": path.stat().st_mtime}
+
+
+# --------------------------------------------------------------------------- telegram
+
+
+def _telegram_or_400() -> None:
+    if not telegram_bot.enabled():
+        raise HTTPException(status_code=400, detail="Set TELEGRAM_BOT_TOKEN in .env and restart first")
+
+
+@router.get("/telegram")
+def telegram_status(_: str = User) -> dict:
+    return telegram_bot.status()
+
+
+@router.post("/telegram/pair")
+def telegram_pair(_: str = User) -> dict:
+    _telegram_or_400()
+    try:
+        return telegram_bot.start_pairing()
+    except telegram_bot.TelegramError as exc:
+        raise HTTPException(status_code=502, detail=f"Telegram: {exc}")
+
+
+@router.post("/telegram/test")
+def telegram_test(_: str = User) -> dict:
+    _telegram_or_400()
+    try:
+        telegram_bot.send("Test from your dashboard. Notifications are working.")
+    except telegram_bot.TelegramError as exc:
+        raise HTTPException(status_code=502, detail=f"Telegram: {exc}")
+    return {"ok": True}
+
+
+@router.delete("/telegram")
+def telegram_disconnect(_: str = User) -> dict:
+    telegram_bot.disconnect()
+    return telegram_bot.status()
 
 
 # --------------------------------------------------------------------------- playground & health

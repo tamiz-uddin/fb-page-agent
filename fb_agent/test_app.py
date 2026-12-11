@@ -301,3 +301,150 @@ def test_two_factor_full_flow(client, monkeypatch):
 def test_two_factor_endpoints_need_login(client):
     assert client.post("/api/security/2fa/setup").status_code == 401
     assert client.get("/api/security").status_code == 401
+
+
+# ----------------------------------------------------------------------- telegram approvals
+
+import telegram_bot  # noqa: E402
+
+OWNER = 4242
+
+
+@pytest.fixture
+def tg(client, monkeypatch):
+    """Telegram turned on after the app started (so no real polling), with a fake Bot API."""
+    sent = []
+
+    def fake_call(method, **params):
+        sent.append((method, params))
+        return {"username": "test_bot"} if method == "getMe" else {"message_id": len(sent)}
+
+    monkeypatch.setattr(app_module.settings, "telegram_bot_token", "placeholder")
+    monkeypatch.setattr(telegram_bot, "call", fake_call)
+    monkeypatch.setattr(telegram_bot, "_bot", None)
+    return sent
+
+
+def _pair(client, tg, chat_id=OWNER):
+    _login(client)
+    link = client.post("/api/telegram/pair").json()["link"]
+    assert link.startswith("https://t.me/test_bot?start=")
+    code = link.split("start=", 1)[1]
+    telegram_bot.handle_update({"message": {"chat": {"id": chat_id, "type": "private"},
+                                            "from": {"id": chat_id}, "text": f"/start {code}"}})
+    return code
+
+
+def _press(data, chat_id=OWNER, message_id=7):
+    telegram_bot.handle_update({"callback_query": {
+        "id": "q1", "from": {"id": chat_id}, "data": data,
+        "message": {"message_id": message_id, "chat": {"id": chat_id}}}})
+
+
+def _draft(client, monkeypatch, decision):
+    db.set_setting("mode", "review")
+    _decision(monkeypatch, decision)
+    _post(client, _msg())
+    return db.list_events()[0]
+
+
+def test_telegram_pairing_is_one_time_and_owner_only(client, tg):
+    _login(client)
+    assert client.get("/api/telegram").json()["connected"] is False
+    code = _pair(client, tg)
+    assert telegram_bot.owner_chat_id() == OWNER
+    assert client.get("/api/telegram").json() == {
+        "configured": True, "connected": True, "bot_username": "test_bot", "error": None}
+    # the code is used up: a second chat cannot take over with it
+    telegram_bot.handle_update({"message": {"chat": {"id": 1, "type": "private"}, "from": {"id": 1},
+                                            "text": f"/start {code}"}})
+    assert telegram_bot.owner_chat_id() == OWNER
+    # wrong code from a stranger: ignored, nothing sent to them
+    before = len(tg)
+    client.post("/api/telegram/pair")
+    telegram_bot.handle_update({"message": {"chat": {"id": 1, "type": "private"}, "from": {"id": 1},
+                                            "text": "/start wrong"}})
+    assert telegram_bot.owner_chat_id() == OWNER
+    assert all(p.get("chat_id") != 1 for _, p in tg[before:])
+    assert client.delete("/api/telegram").json()["connected"] is False
+
+
+def test_telegram_endpoints_need_login(client):
+    for method, path in (("get", "/api/telegram"), ("post", "/api/telegram/pair"),
+                         ("post", "/api/telegram/test"), ("delete", "/api/telegram")):
+        assert getattr(client, method)(path).status_code == 401
+
+
+def test_telegram_pair_needs_token(client):
+    _login(client)
+    assert client.post("/api/telegram/pair").status_code == 400
+
+
+def test_telegram_draft_notification_and_send_button(client, monkeypatch, calls, tg):
+    _pair(client, tg)
+    tg.clear()
+    ev = _draft(client, monkeypatch, Decision(action="reply", reply="Hello <friend> & co", reason="greeting"))
+    [(method, msg)] = tg
+    assert method == "sendMessage" and msg["chat_id"] == OWNER and msg["parse_mode"] == "HTML"
+    assert msg["text"].startswith(f"#{ev['id']} ·") and "Hello &lt;friend&gt; &amp; co" in msg["text"]
+    labels = [b["text"] for b in msg["reply_markup"]["inline_keyboard"][0]]
+    assert labels == ["Send", "Edit", "Skip"]
+
+    _press(f"a:{ev['id']}")
+    assert calls == [("send", "999", "Hello <friend> & co")]
+    done = db.get_event(ev["id"])
+    assert done["status"] == db.SENT and done["handled_by"] == "admin (Telegram)"
+    edit = next(p for m, p in tg if m == "editMessageText")
+    assert edit["reply_markup"] == {"inline_keyboard": []} and "Sent." in edit["text"]
+    # pressing again does not send twice
+    _press(f"a:{ev['id']}")
+    assert len(calls) == 1
+
+
+def test_telegram_ignores_strangers(client, monkeypatch, calls, tg):
+    _pair(client, tg)
+    ev = _draft(client, monkeypatch, Decision(action="reply", reply="Hi", reason="x"))
+    tg.clear()
+    _press(f"a:{ev['id']}", chat_id=1)
+    telegram_bot.handle_update({"message": {"chat": {"id": 1, "type": "private"}, "from": {"id": 1},
+                                            "text": "send it", "reply_to_message": {
+                                                "from": {"is_bot": True}, "text": f"#{ev['id']} · x"}}})
+    assert calls == [] and tg == [] and db.get_event(ev["id"])["status"] == db.DRAFT
+
+
+def test_telegram_edit_reply_and_skip(client, monkeypatch, calls, tg):
+    _pair(client, tg)
+    ev = _draft(client, monkeypatch, Decision(action="escalate", reply="", reason="refund question"))
+    labels = [b["text"] for b in tg[-1][1]["reply_markup"]["inline_keyboard"][0]]
+    assert labels == ["Reply", "Resolve"]
+
+    _press(f"e:{ev['id']}")
+    prompt = tg[-2][1]  # sendMessage, then answerCallbackQuery
+    assert prompt["reply_markup"]["force_reply"] is True
+    telegram_bot.handle_update({"message": {"chat": {"id": OWNER, "type": "private"}, "from": {"id": OWNER},
+                                            "text": "We will refund you today",
+                                            "reply_to_message": {"from": {"is_bot": True}, "text": prompt["text"]}}})
+    assert calls == [("send", "999", "We will refund you today")]
+    assert db.get_event(ev["id"])["status"] == db.SENT
+
+    _post(client, _msg(mid="m2"))
+    second = db.list_events()[0]
+    _press(f"s:{second['id']}")
+    assert db.get_event(second["id"])["status"] == db.RESOLVED and len(calls) == 1
+
+
+def test_telegram_failure_never_breaks_pipeline(client, monkeypatch, calls, tg):
+    _pair(client, tg)
+
+    def broken(method, **params):
+        raise telegram_bot.TelegramError("Bad Gateway")
+
+    monkeypatch.setattr(telegram_bot, "call", broken)
+    ev = _draft(client, monkeypatch, Decision(action="reply", reply="Hi", reason="x"))
+    assert ev["status"] == db.DRAFT
+
+
+def test_telegram_errors_hide_the_token():
+    import httpx
+
+    assert telegram_bot._safe(httpx.ConnectError("https://api.telegram.org/botSECRET/getMe")) == "ConnectError"

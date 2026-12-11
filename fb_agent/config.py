@@ -66,5 +66,9 @@ class Settings:
         # Stored messages and comments are deleted after this many days (0 = keep forever).
         self.retention_days = int(os.environ.get("RETENTION_DAYS", "30"))
 
+        # Telegram approvals (optional). Create a bot with @BotFather and put its token here;
+        # then connect your own chat from the dashboard (Settings > Telegram).
+        self.telegram_bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+
 
 settings = Settings()

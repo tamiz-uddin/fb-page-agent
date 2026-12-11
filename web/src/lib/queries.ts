@@ -11,6 +11,7 @@ export const keys = {
   health: ["health"] as const,
   knowledge: ["knowledge"] as const,
   security: ["security"] as const,
+  telegram: ["telegram"] as const,
   events: (f: EventFilter) => ["events", f] as const,
   attention: ["events", "attention"] as const,
   event: (id: number) => ["event", id] as const,
