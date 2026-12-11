@@ -197,6 +197,8 @@ Two values must stay the same once the app is running:
 - **`SESSION_SECRET`** encrypts the stored two-step sign-in secret and the AI keys saved in the dashboard. Changing it makes them unreadable: you would set up two-step sign-in and the AI key again.
 - **`POSTGRES_PASSWORD`** is fixed when the database is first created. Changing it later does not change the database's password, and the app can no longer connect. If the server already has a `.env`, copy its `POSTGRES_PASSWORD` into `ENV_CONTENT` before the first deploy.
 
+For non-secret switches, set the repository **variable** `ENV_OVERRIDES` (Settings > Secrets and variables > Actions > Variables) to `KEY=value` lines, for example `DRY_RUN=false`. They replace the same keys from `ENV_CONTENT` on the next deploy, so you do not have to re-enter the whole secret.
+
 GitHub does not show a secret's value after saving it. Keep your own copy somewhere safe, such as a password manager, and to change a setting, paste the whole updated content into `ENV_CONTENT` and run the workflow again with **Deploy** ticked.
 
 With a key, delete `deploy_key` from your computer afterwards. The password or key is only ever read from GitHub's encrypted secrets and is removed from the runner when the job ends. The workflow signs in to the registry on the VPS with its own short-lived token and signs out after pulling, so no registry password is stored there.

@@ -190,9 +190,20 @@ jobs:
       - name: Write environment files from GitHub secrets
         env:
           ENV_CONTENT: ${{ secrets.ENV_CONTENT }}
+          ENV_OVERRIDES: ${{ vars.ENV_OVERRIDES }}
         run: |
           set -o pipefail
           content=$(printf '%s\n' "$ENV_CONTENT" | tr -d '\r')
+          # ENV_OVERRIDES (a repository variable, not secret): KEY=value lines that replace
+          # the same keys in ENV_CONTENT, for toggles such as DRY_RUN=false.
+          while IFS= read -r line; do
+            line="${line%$'\r'}"
+            [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
+            key="${line%%=*}"
+            content=$(printf '%s\n' "$content" | grep -vE "^[[:space:]]*(export[[:space:]]+)?${key}=" || true)
+            content=$(printf '%s\n%s' "$content" "$line")
+            echo "Override: $key"
+          done <<< "$ENV_OVERRIDES"
           has() { printf '%s\n' "$content" | grep -qE "^[[:space:]]*(export[[:space:]]+)?$1=[^[:space:]]"; }
           missing=""
           for n in FB_APP_ID FB_APP_SECRET FB_VERIFY_TOKEN FB_PAGE_ACCESS_TOKEN FB_PAGE_ID \
