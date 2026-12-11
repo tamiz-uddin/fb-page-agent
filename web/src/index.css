@@ -35,7 +35,7 @@
   --critical: #c62828;
   --info: #0b69c7;
   --violet: #6d3fd6;
-  --series-messenger: #2a78d6;
+  --series-dm: #2a78d6;
   --series-comment: #d4561a;
   color-scheme: light;
 }
@@ -63,7 +63,7 @@
   --critical: #f2696a;
   --info: #5aa9ff;
   --violet: #a98bff;
-  --series-messenger: #338ced;
+  --series-dm: #338ced;
   --series-comment: #e76624;
   color-scheme: dark;
 }
@@ -93,7 +93,7 @@
   --color-critical: var(--critical);
   --color-info: var(--info);
   --color-violet: var(--violet);
-  --color-series-messenger: var(--series-messenger);
+  --color-series-dm: var(--series-dm);
   --color-series-comment: var(--series-comment);
 
   --radius-sm: 6px;

@@ -2,6 +2,8 @@
 
 Create the hash for .env:
     .venv/bin/python auth.py hash
+Turn off two-step sign-in (lost phone and recovery codes):
+    .venv/bin/python auth.py disable-2fa
 """
 import base64
 import hashlib
@@ -71,8 +73,17 @@ if __name__ == "__main__":
     import getpass
     import sys
 
+    if sys.argv[1:] == ["disable-2fa"]:
+        # For a lost phone and no recovery codes. Needs shell access to the server.
+        import db
+        import security
+
+        db.init()
+        security.disable()
+        print("Two-step sign-in is off. Sign in with the password and turn it on again in Settings.")
+        raise SystemExit(0)
     if sys.argv[1:] != ["hash"]:
-        raise SystemExit("usage: python auth.py hash")
+        raise SystemExit("usage: python auth.py hash | disable-2fa")
     pw = getpass.getpass("New dashboard password: ")
     if len(pw) < 12:
         raise SystemExit("Use at least 12 characters.")

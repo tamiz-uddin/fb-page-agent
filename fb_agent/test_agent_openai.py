@@ -53,7 +53,7 @@ def fake(monkeypatch):
 
 def test_valid_json_reply(fake):
     c = fake('{"action": "reply", "reply": "Amra 10am-8pm khola", "reason": "hours"}')
-    d = agent.decide("messenger", "kokhon khola?")
+    d = agent.decide("dm", "kokhon khola?")
     assert d.action == "reply" and d.reply == "Amra 10am-8pm khola"
     assert c.kwargs["model"] == "test-model"
     assert c.kwargs["response_format"] == {"type": "json_object"}
@@ -74,9 +74,9 @@ def test_invalid_action_escalates(fake):
     assert agent.decide("comment", "hello").action == "escalate"
 
 
-def test_hide_in_messenger_escalates(fake):
+def test_hide_in_dm_escalates(fake):
     fake('{"action": "hide", "reply": "", "reason": "spam"}')
-    assert agent.decide("messenger", "spam").action == "escalate"
+    assert agent.decide("dm", "spam").action == "escalate"
 
 
 def test_api_error_escalates(fake):

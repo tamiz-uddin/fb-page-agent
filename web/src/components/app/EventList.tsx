@@ -5,7 +5,7 @@ import { formatMs, timeAgo, useNow } from "@/lib/format";
 import { useLive } from "@/lib/live";
 import { cn } from "@/lib/utils";
 import { useOpenEvent } from "@/router";
-import { ChannelIcon, StatusBadge } from "./status";
+import { ChannelIcon, PlatformTag, senderName, StatusBadge } from "./status";
 
 export function EventList({ events, dense }: { events: AgentEvent[]; dense?: boolean }) {
   const now = useNow();
@@ -14,7 +14,7 @@ export function EventList({ events, dense }: { events: AgentEvent[]; dense?: boo
   return (
     <ul className="divide-y divide-line">
         {events.map((e) => {
-          const name = e.sender_name || (e.channel === "messenger" ? "Messenger user" : "Commenter");
+          const name = senderName(e);
           return (
             <li key={e.id} className={cn(fresh.has(e.id) && "row-flash animate-in fade-in-0 slide-in-from-top-1 duration-300")}>
               <button
@@ -28,6 +28,7 @@ export function EventList({ events, dense }: { events: AgentEvent[]; dense?: boo
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <p className="truncate text-sm font-medium text-ink">{name}</p>
+                    <PlatformTag platform={e.platform} className="hidden shrink-0 sm:inline-flex" />
                     {fresh.has(e.id) && e.status === "thinking" && <span className="size-1.5 rounded-full bg-accent" aria-label="New" />}
                     <span className="ml-auto shrink-0 text-xs text-ink-3 tabular">{timeAgo(e.created_at, now)}</span>
                   </div>

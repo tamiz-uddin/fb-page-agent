@@ -8,7 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Empty } from "@/components/ui/misc";
 import { Select } from "@/components/ui/select";
-import { api, type AgentEvent, type Channel } from "@/lib/api";
+import { api, type AgentEvent, type Channel, type Platform } from "@/lib/api";
 import { useLive } from "@/lib/live";
 import { useEventsPage, type EventFilter } from "@/lib/queries";
 
@@ -20,7 +20,7 @@ export function ActivityPage() {
   const navigate = route.useNavigate();
   const { events: live } = useLive();
   const [q, setQ] = useState(search.q ?? "");
-  const filter: EventFilter = { status: search.status ?? "", channel: search.channel ?? "", q: search.q ?? "" };
+  const filter: EventFilter = { status: search.status ?? "", channel: search.channel ?? "", platform: search.platform ?? "", q: search.q ?? "" };
   const first = useEventsPage(filter);
   const [older, setOlder] = useState<AgentEvent[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -39,7 +39,7 @@ export function ActivityPage() {
   useEffect(() => {
     setOlder([]);
     setMore(true);
-  }, [filter.status, filter.channel, filter.q]);
+  }, [filter.status, filter.channel, filter.platform, filter.q]);
 
   useEffect(() => {
     if (first.data) setMore(first.data.length === PAGE);
@@ -48,13 +48,13 @@ export function ActivityPage() {
   const rows = useMemo(() => {
     const byId = new Map<number, AgentEvent>();
     [...(first.data ?? []), ...older].forEach((r) => byId.set(r.id, r));
-    const unfiltered = !filter.status && !filter.channel && !filter.q;
+    const unfiltered = !filter.status && !filter.channel && !filter.platform && !filter.q;
     const newest = first.data?.[0]?.id ?? 0;
     live.forEach((e) => {
       if (byId.has(e.id) || (unfiltered && e.id > newest)) byId.set(e.id, e);
     });
     return [...byId.values()].sort((a, b) => b.id - a.id);
-  }, [first.data, older, live, filter.status, filter.channel, filter.q]);
+  }, [first.data, older, live, filter.status, filter.channel, filter.platform, filter.q]);
 
   async function loadOlder() {
     const last = rows[rows.length - 1];
@@ -69,7 +69,7 @@ export function ActivityPage() {
     }
   }
 
-  const filtered = Boolean(filter.status || filter.channel || filter.q);
+  const filtered = Boolean(filter.status || filter.channel || filter.platform || filter.q);
 
   return (
     <div className="pb-12">
@@ -84,9 +84,12 @@ export function ActivityPage() {
           <Select label="Status" value={search.status ?? "all"} className="w-44"
             onChange={(v) => navigate({ search: (p) => ({ ...p, status: v === "all" ? undefined : v }) })}
             options={[{ value: "all", label: "All statuses" }, ...STATUS_OPTIONS]} />
-          <Select label="Channel" value={search.channel ?? "all"} className="w-40"
+          <Select label="Channel" value={search.channel ?? "all"} className="w-44"
             onChange={(v) => navigate({ search: (p) => ({ ...p, channel: v === "all" ? undefined : (v as Channel) }) })}
-            options={[{ value: "all", label: "All channels" }, { value: "messenger", label: "Messenger" }, { value: "comment", label: "Comments" }]} />
+            options={[{ value: "all", label: "All channels" }, { value: "dm", label: "Direct messages" }, { value: "comment", label: "Comments" }]} />
+          <Select label="Platform" value={search.platform ?? "all"} className="w-40"
+            onChange={(v) => navigate({ search: (p) => ({ ...p, platform: v === "all" ? undefined : (v as Platform) }) })}
+            options={[{ value: "all", label: "All platforms" }, { value: "facebook", label: "Facebook" }, { value: "instagram", label: "Instagram" }]} />
           {filtered && (
             <Button variant="ghost" size="sm" icon={<X />} onClick={() => { setQ(""); navigate({ search: {} }); }}>Clear</Button>
           )}

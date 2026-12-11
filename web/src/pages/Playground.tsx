@@ -26,7 +26,7 @@ const ACTION: Record<Action, { label: string; cls: string }> = {
 };
 
 export function PlaygroundPage() {
-  const [channel, setChannel] = useState<Channel>("messenger");
+  const [channel, setChannel] = useState<Channel>("dm");
   const [text, setText] = useState("");
   const run = useMutation({ mutationFn: () => api.playground(channel, text.trim()) });
   const result = run.data;
@@ -41,7 +41,7 @@ export function PlaygroundPage() {
           <div className="space-y-4 p-5">
             <Segmented label="Channel" value={channel} onChange={setChannel} className="w-full"
               options={[
-                { value: "messenger", label: <><MessageCircle className="size-4" />Messenger</> },
+                { value: "dm", label: <><MessageCircle className="size-4" />Direct message</> },
                 { value: "comment", label: <><MessageSquareText className="size-4" />Comment</> },
               ]} />
             <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} maxLength={2000}

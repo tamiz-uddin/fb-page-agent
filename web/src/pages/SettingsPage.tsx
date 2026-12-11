@@ -3,6 +3,7 @@ import { CheckCircle2, Eye, FlaskConical, Monitor, Moon, RefreshCw, Sun, XCircle
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app/EventList";
+import { SecurityCard } from "@/components/app/SecurityCard";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/misc";
@@ -84,6 +85,8 @@ export function SettingsPage() {
             <HealthRows h={health.data} />
           )}
         </Card>
+
+        <SecurityCard />
 
         <div className="grid gap-6 lg:grid-cols-2">
           <Card>

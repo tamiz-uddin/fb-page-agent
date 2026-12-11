@@ -7,6 +7,7 @@ setting TEST_DATABASE_URL (see test_postgres_roundtrip).
 import os
 import sqlite3
 import time
+from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
@@ -32,14 +33,15 @@ def _restore():
 
 
 def _event(n: int, **extra) -> dict:
-    return {"channel": "messenger", "external_id": f"m{n}", "sender_id": "u1", "text": f"hello {n}",
+    return {"channel": "dm", "external_id": f"m{n}", "sender_id": "u1", "text": f"hello {n}",
             "status": db.THINKING, **extra}
 
 
 def test_fresh_file_is_migrated(tmp_path):
     path = tmp_path / "new.db"
     db.init(str(path))
-    assert sqlite3.connect(path).execute("SELECT version_num FROM alembic_version").fetchone() == ("0001",)
+    head = sqlite3.connect(path).execute("SELECT version_num FROM alembic_version").fetchone()[0]
+    assert head == sorted(p.name.split("_")[0] for p in (Path(db.__file__).parent / "migrations" / "versions").glob("0*.py"))[-1]
     assert db.insert_event(**_event(1))["id"] == 1
 
 
@@ -51,15 +53,21 @@ def test_pre_migration_database_keeps_its_rows(tmp_path):
         "INSERT INTO events (created_at, updated_at, channel, external_id, status) VALUES (?, ?, 'comment', 'c1', 'sent')",
         (time.time(), time.time()),
     )
+    conn.execute(
+        "INSERT INTO events (created_at, updated_at, channel, external_id, status) VALUES (?, ?, 'messenger', 'm1', 'sent')",
+        (time.time() - 10, time.time()),
+    )
     conn.execute("INSERT INTO settings VALUES ('mode', 'review')")
     conn.commit()
     conn.close()
 
     db.init(str(path))
-    assert [e["external_id"] for e in db.list_events()] == ["c1"]
+    rows = {e["external_id"]: e for e in db.list_events()}
+    assert rows["c1"]["platform"] == "facebook" and rows["c1"]["channel"] == "comment"
+    assert rows["m1"]["channel"] == "dm"  # renamed by migration 0002
     assert db.get_setting("mode") == "review"
     db.init(str(path))  # second start: already at head, nothing to do
-    assert len(db.list_events()) == 1
+    assert len(db.list_events()) == 2
 
 
 def test_duplicate_external_id_is_ignored():
@@ -85,7 +93,7 @@ def test_hourly_buckets_and_ids_are_not_reused():
     db.insert_event(**_event(2, channel="comment"))
     s = db.stats(time.time())
     assert s["total_24h"] == 2
-    assert sum(h["messenger"] for h in s["hourly_24h"]) == 1
+    assert sum(h["dm"] for h in s["hourly_24h"]) == 1
     assert s["hourly_24h"][23]["comment"] == 1
     db.purge_older_than(-1)  # no-op for days <= 0
     db.clear_all()

@@ -1,6 +1,7 @@
 // Typed client for the dashboard API (same origin, session cookie).
 
-export type Channel = "messenger" | "comment";
+export type Channel = "dm" | "comment";
+export type Platform = "facebook" | "instagram";
 export type Status =
   | "thinking" | "sent" | "hidden" | "ignored" | "escalated"
   | "draft" | "dry_run" | "error" | "resolved";
@@ -11,6 +12,7 @@ export interface AgentEvent {
   id: number;
   created_at: number;
   updated_at: number;
+  platform: Platform;
   channel: Channel;
   external_id: string;
   sender_id: string | null;
@@ -31,11 +33,12 @@ export interface Stats {
   total_7d: number;
   by_status_24h: Partial<Record<Status, number>>;
   by_channel_24h: Partial<Record<Channel, number>>;
+  by_platform_24h: Partial<Record<Platform, number>>;
   needs_attention: number;
   auto_handled_rate_24h: number | null;
   avg_latency_ms_24h: number | null;
   max_latency_ms_24h: number | null;
-  hourly_24h: { hour_start: number; messenger: number; comment: number }[];
+  hourly_24h: { hour_start: number; dm: number; comment: number }[];
 }
 
 export interface AppSettings {
@@ -61,6 +64,17 @@ export interface Decision {
   reply: string;
   reason: string;
   latency_ms: number;
+}
+
+export interface SecurityStatus {
+  two_factor: boolean;
+  recovery_codes_left: number;
+}
+
+export interface TwoFactorSetup {
+  secret: string;
+  otpauth_uri: string;
+  qr_svg: string; // data: URI
 }
 
 export class ApiError extends Error {
@@ -97,11 +111,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   me: () => request<{ user: string }>("GET", "/me"),
-  login: (username: string, password: string) =>
-    request<{ user: string }>("POST", "/login", { username, password }),
+  login: (username: string, password: string, code?: string) =>
+    request<{ user: string }>("POST", "/login", { username, password, ...(code ? { code } : {}) }),
   logout: () => request<{ ok: boolean }>("POST", "/logout"),
 
-  events: (params: { status?: string; channel?: Channel | ""; q?: string; before_id?: number; limit?: number } = {}) => {
+  events: (params: { status?: string; channel?: Channel | ""; platform?: Platform | ""; q?: string; before_id?: number; limit?: number } = {}) => {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== "") qs.set(k, String(v));
@@ -120,7 +134,13 @@ export const api = {
   knowledge: () => request<{ content: string; updated_at: number | null }>("GET", "/knowledge"),
   saveKnowledge: (content: string) =>
     request<{ content: string; updated_at: number }>("PUT", "/knowledge", { content }),
-  playground: (channel: Channel, text: string) =>
-    request<Decision>("POST", "/playground", { channel, text }),
+  playground: (channel: Channel, text: string, platform: Platform = "facebook") =>
+    request<Decision>("POST", "/playground", { channel, text, platform }),
+
+  security: () => request<SecurityStatus>("GET", "/security"),
+  twoFactorSetup: () => request<TwoFactorSetup>("POST", "/security/2fa/setup"),
+  twoFactorEnable: (code: string) => request<{ recovery_codes: string[] }>("POST", "/security/2fa/enable", { code }),
+  twoFactorDisable: (code: string) => request<{ two_factor: boolean }>("POST", "/security/2fa/disable", { code }),
+  newRecoveryCodes: (code: string) => request<{ recovery_codes: string[] }>("POST", "/security/recovery-codes", { code }),
   health: (refresh = false) => request<Health>("GET", `/health${refresh ? "?refresh=true" : ""}`),
 };

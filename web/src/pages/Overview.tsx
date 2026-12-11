@@ -31,7 +31,7 @@ export function Overview() {
   const problems = health
     ? [!health.token.ok || (health.token.missing_scopes?.length ?? 0) > 0, !health.webhook.ok].filter(Boolean).length
     : 0;
-  const hourlyTotals = stats?.hourly_24h.map((h) => h.messenger + h.comment) ?? [];
+  const hourlyTotals = stats?.hourly_24h.map((h) => h.dm + h.comment) ?? [];
   const today = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 
   return (
@@ -75,7 +75,7 @@ export function Overview() {
 
         <div className="grid gap-6 xl:grid-cols-5">
           <Card className="xl:col-span-3">
-            <CardHeader title="Messages and comments per hour" subtitle="Last 24 hours, your local time" />
+            <CardHeader title="Direct messages and comments per hour" subtitle="Last 24 hours, your local time" />
             <div className="p-5">{stats ? <ActivityChart data={stats.hourly_24h} /> : <Skeleton className="h-52" />}</div>
           </Card>
 

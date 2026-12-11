@@ -38,7 +38,7 @@ def _knowledge() -> str:
     return path.read_text(encoding="utf-8") if path.exists() else "(No Page information provided.)"
 
 
-SYSTEM_PROMPT = """You handle incoming Messenger messages and post comments for a Facebook Page.
+SYSTEM_PROMPT = """You handle incoming direct messages and post comments for a business on social media.
 For each one, choose exactly one action:
 
 - reply: you can answer helpfully and accurately from the Page information below.
@@ -69,18 +69,23 @@ Respond with only a JSON object, no other text:
 {"action": "reply" | "hide" | "escalate" | "ignore", "reply": "<text, or empty string>", "reason": "<one short sentence>"}"""
 
 
-def _user_content(channel: str, text: str) -> str:
-    return f"Channel: {channel}\n<incoming_text>\n{text}\n</incoming_text>"
+_CHANNEL_LABEL = {"dm": "direct message", "comment": "public comment"}
 
 
-def decide(channel: Literal["messenger", "comment"], text: str) -> Decision:
+def _user_content(channel: str, text: str, platform: str = "facebook") -> str:
+    where = f"{platform.capitalize()} {_CHANNEL_LABEL.get(channel, channel)}"
+    return f"Channel: {where}\n<incoming_text>\n{text}\n</incoming_text>"
+
+
+def decide(channel: Literal["dm", "comment"], text: str, platform: str = "facebook") -> Decision:
+    content = _user_content(channel, text, platform)
     if settings.llm_provider == "openai":
-        decision = _decide_openai(channel, text)
+        decision = _decide_openai(content)
     else:
-        decision = _decide_anthropic(channel, text)
+        decision = _decide_anthropic(content)
 
-    if channel == "messenger" and decision.action == "hide":
-        decision = _escalate("Hide is not possible in Messenger.")
+    if channel == "dm" and decision.action == "hide":
+        decision = _escalate("Direct messages cannot be hidden.")
     if decision.action == "reply" and not decision.reply.strip():
         decision = _escalate("Model chose reply but gave no text.")
     return decision
@@ -95,7 +100,7 @@ def _anthropic_client():
     return anthropic.Anthropic()  # ANTHROPIC_API_KEY or an `ant auth login` profile
 
 
-def _decide_anthropic(channel: str, text: str) -> Decision:
+def _decide_anthropic(content: str) -> Decision:
     import anthropic
 
     try:
@@ -103,7 +108,7 @@ def _decide_anthropic(channel: str, text: str) -> Decision:
             model=settings.claude_model,
             max_tokens=2000,
             system=SYSTEM_PROMPT.format(knowledge=_knowledge()),
-            messages=[{"role": "user", "content": _user_content(channel, text)}],
+            messages=[{"role": "user", "content": content}],
             output_format=Decision,
             output_config={"effort": "low"},
             betas=["server-side-fallback-2026-07-01"],
@@ -148,7 +153,7 @@ def _parse_json_decision(content: str) -> Decision | None:
         return None
 
 
-def _decide_openai(channel: str, text: str) -> Decision:
+def _decide_openai(content: str) -> Decision:
     import openai
 
     kwargs = {}
@@ -160,7 +165,7 @@ def _decide_openai(channel: str, text: str) -> Decision:
             model=settings.openai_model,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT.format(knowledge=_knowledge()) + JSON_INSTRUCTIONS},
-                {"role": "user", "content": _user_content(channel, text)},
+                {"role": "user", "content": content},
             ],
             **kwargs,
         )

@@ -30,6 +30,7 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import app as app_module  # noqa: E402
+import connectors.facebook as facebook_connector  # noqa: E402
 import db  # noqa: E402
 from agent import Decision  # noqa: E402
 
@@ -54,14 +55,14 @@ def client(monkeypatch):
 @pytest.fixture
 def calls(monkeypatch):
     recorded = []
-    monkeypatch.setattr(app_module, "send_message", lambda *a: recorded.append(("send", *a)))
-    monkeypatch.setattr(app_module, "reply_to_comment", lambda *a: recorded.append(("reply", *a)))
-    monkeypatch.setattr(app_module, "hide_comment", lambda *a: recorded.append(("hide", *a)))
+    monkeypatch.setattr(facebook_connector, "send_message", lambda *a: recorded.append(("send", *a)))
+    monkeypatch.setattr(facebook_connector, "reply_to_comment", lambda *a: recorded.append(("reply", *a)))
+    monkeypatch.setattr(facebook_connector, "hide_comment", lambda *a: recorded.append(("hide", *a)))
     return recorded
 
 
 def _decision(monkeypatch, decision: Decision):
-    monkeypatch.setattr(app_module, "decide", lambda channel, text: decision)
+    monkeypatch.setattr(app_module, "decide", lambda *a, **k: decision)
 
 
 def _sign(body: bytes) -> str:
@@ -149,7 +150,7 @@ def test_facebook_error_is_recorded(client, monkeypatch):
     def boom(*_):
         raise RuntimeError("Graph down")
 
-    monkeypatch.setattr(app_module, "hide_comment", boom)
+    monkeypatch.setattr(facebook_connector, "hide_comment", boom)
     _post(client, _comment())
     [ev] = db.list_events()
     assert ev["status"] == db.ERROR and "Graph down" in ev["error"]
@@ -207,9 +208,9 @@ def test_settings_and_knowledge(client):
 def test_playground_posts_nothing(client, monkeypatch, calls):
     import api
 
-    monkeypatch.setattr(api, "decide", lambda channel, text: Decision(action="reply", reply="Hi", reason="g"))
+    monkeypatch.setattr(api, "decide", lambda *a, **k: Decision(action="reply", reply="Hi", reason="g"))
     _login(client)
-    r = client.post("/api/playground", json={"channel": "messenger", "text": "hello"})
+    r = client.post("/api/playground", json={"channel": "dm", "text": "hello"})
     assert r.json()["action"] == "reply" and calls == [] and db.list_events() == []
 
 
@@ -232,3 +233,71 @@ def test_access_log_redacts_verify_token():
     app_module._RedactQuery().filter(record)
     assert "s3cret" not in record.getMessage()
     assert "hub.challenge=1" in record.getMessage()
+
+
+# ----------------------------------------------------------------------- two-step sign-in
+
+
+def _totp_now(secret: str, steps_ahead: int = 0) -> str:
+    import time
+
+    import pyotp
+
+    t = pyotp.TOTP(secret)
+    return t.at(time.time() + steps_ahead * t.interval)
+
+
+def test_two_factor_full_flow(client, monkeypatch):
+    import security
+
+    monkeypatch.setattr(security, "_last_step", None)
+    _login(client)
+    assert client.get("/api/security").json() == {"two_factor": False, "recovery_codes_left": 0}
+
+    setup = client.post("/api/security/2fa/setup").json()
+    assert setup["otpauth_uri"].startswith("otpauth://totp/") and setup["qr_svg"].startswith("data:image/svg+xml")
+    secret = setup["secret"]
+    # stored encrypted, never in clear
+    assert secret not in (db.get_setting("totp_pending") or "")
+
+    assert client.post("/api/security/2fa/enable", json={"code": "000000"}).status_code == 400
+    codes = client.post("/api/security/2fa/enable", json={"code": _totp_now(secret)}).json()["recovery_codes"]
+    assert len(codes) == 10 and security.enabled()
+    assert secret not in db.get_setting("totp_secret")
+    assert sum(map(len, auth._failures.values())) == 1  # the wrong setup code above counted
+    auth._failures.clear()
+
+    client.post("/api/logout")
+    # password alone is not enough, and that is not counted as a failure
+    r = client.post("/api/login", json={"username": "admin", "password": "correct horse battery"})
+    assert r.status_code == 401 and r.json()["detail"] == "two_factor_required"
+    assert sum(map(len, auth._failures.values())) == 0
+    # a wrong code is
+    r = client.post("/api/login", json={"username": "admin", "password": "correct horse battery", "code": "123456"})
+    assert r.status_code == 401 and sum(map(len, auth._failures.values())) == 1
+    # the next time step's code works once; replaying it fails
+    good = _totp_now(secret, 1)
+    body = {"username": "admin", "password": "correct horse battery", "code": good}
+    assert client.post("/api/login", json=body).status_code == 200
+    client.post("/api/logout")
+    assert client.post("/api/login", json=body).status_code == 401
+
+    # a recovery code works exactly once
+    body["code"] = codes[0].upper()
+    assert client.post("/api/login", json=body).status_code == 200
+    assert client.get("/api/security").json()["recovery_codes_left"] == 9
+    client.post("/api/logout")
+    assert client.post("/api/login", json=body).status_code == 401
+
+    # turning it off needs a valid code
+    body["code"] = codes[1]
+    auth._failures.clear()
+    assert client.post("/api/login", json=body).status_code == 200
+    assert client.post("/api/security/2fa/disable", json={"code": "999999"}).status_code == 400
+    assert client.post("/api/security/2fa/disable", json={"code": codes[2]}).status_code == 200
+    assert not security.enabled()
+
+
+def test_two_factor_endpoints_need_login(client):
+    assert client.post("/api/security/2fa/setup").status_code == 401
+    assert client.get("/api/security").status_code == 401

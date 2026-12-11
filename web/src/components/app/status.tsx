@@ -2,7 +2,7 @@ import {
   AlertTriangle, Check, CheckCheck, EyeOff, FileEdit, FlaskConical, Loader2, MessageCircle,
   MessageSquareText, MinusCircle, XCircle,
 } from "lucide-react";
-import type { Channel, Status } from "@/lib/api";
+import type { AgentEvent, Channel, Platform, Status } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const STATUS: Record<Status, { label: string; icon: typeof Check; cls: string }> = {
@@ -31,7 +31,7 @@ export function StatusBadge({ status, className }: { status: Status; className?:
 }
 
 export const CHANNEL: Record<Channel, { label: string; icon: typeof MessageCircle; color: string }> = {
-  messenger: { label: "Messenger", icon: MessageCircle, color: "var(--series-messenger)" },
+  dm: { label: "Direct message", icon: MessageCircle, color: "var(--series-dm)" },
   comment: { label: "Comment", icon: MessageSquareText, color: "var(--series-comment)" },
 };
 
@@ -47,4 +47,26 @@ export function ChannelIcon({ channel, className }: { channel: Channel; classNam
       <Icon className="size-3 text-white" aria-label={c.label} />
     </span>
   );
+}
+
+export const PLATFORM: Record<Platform, { label: string; dot: string }> = {
+  facebook: { label: "Facebook", dot: "bg-[#1877f2]" },
+  instagram: { label: "Instagram", dot: "bg-gradient-to-br from-[#f58529] via-[#dd2a7b] to-[#8134af]" },
+};
+
+export function PlatformTag({ platform, className }: { platform: Platform; className?: string }) {
+  const p = PLATFORM[platform] ?? { label: platform, dot: "bg-ink-3" };
+  return (
+    <span className={cn("inline-flex items-center gap-1 text-[11px] text-ink-3", className)}>
+      <span className={cn("size-1.5 rounded-full", p.dot)} aria-hidden />
+      {p.label}
+    </span>
+  );
+}
+
+/** Name to show for the person behind an event. */
+export function senderName(e: Pick<AgentEvent, "sender_name" | "channel" | "platform">) {
+  if (e.sender_name) return e.sender_name;
+  const where = PLATFORM[e.platform]?.label ?? "";
+  return e.channel === "dm" ? `${where} user`.trim() : "Commenter";
 }

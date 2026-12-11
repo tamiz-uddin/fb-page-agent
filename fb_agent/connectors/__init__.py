@@ -1,0 +1,31 @@
+"""Platform connectors: one per social network, all behind the same interface.
+
+A connector turns a platform's webhook payload into `Incoming` items and
+carries out the few actions the agent may take. The pipeline in app.py only
+talks to connectors, so adding a platform means adding one module here and
+registering it below.
+"""
+from .base import Connector, Incoming, UnsupportedAction
+from .facebook import FacebookConnector
+
+_REGISTRY: dict[str, Connector] = {}
+
+
+def register(connector: Connector) -> None:
+    _REGISTRY[connector.platform] = connector
+
+
+def get(platform: str) -> Connector:
+    try:
+        return _REGISTRY[platform]
+    except KeyError:
+        raise UnsupportedAction(f"No connector for platform {platform!r}") from None
+
+
+def all_connectors() -> list[Connector]:
+    return list(_REGISTRY.values())
+
+
+register(FacebookConnector())
+
+__all__ = ["Connector", "Incoming", "UnsupportedAction", "register", "get", "all_connectors"]

@@ -2,7 +2,7 @@
 // into the same cache, so every view stays consistent without refetching.
 import { keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { api, type Channel, type Mode } from "./api";
+import { api, type Channel, type Mode, type Platform } from "./api";
 
 export const keys = {
   me: ["me"] as const,
@@ -10,6 +10,7 @@ export const keys = {
   settings: ["settings"] as const,
   health: ["health"] as const,
   knowledge: ["knowledge"] as const,
+  security: ["security"] as const,
   events: (f: EventFilter) => ["events", f] as const,
   attention: ["events", "attention"] as const,
   event: (id: number) => ["event", id] as const,
@@ -18,6 +19,7 @@ export const keys = {
 export interface EventFilter {
   status?: string;
   channel?: Channel | "";
+  platform?: Platform | "";
   q?: string;
 }
 

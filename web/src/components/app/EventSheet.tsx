@@ -12,9 +12,10 @@ import { useLive } from "@/lib/live";
 import { useEventDetail } from "@/lib/queries";
 import { cn, modKey } from "@/lib/utils";
 import { useOpenEvent } from "@/router";
-import { CHANNEL, ChannelIcon, StatusBadge } from "./status";
+import { CHANNEL, ChannelIcon, PLATFORM, senderName, StatusBadge } from "./status";
 
-const MESSENGER_WINDOW_S = 24 * 3600;
+// Meta only allows standard replies within 24 hours of the person's last message.
+const MESSAGING_WINDOW_S = 24 * 3600;
 
 /** Conversation panel, opened by ?event=<id> on any page. */
 export function EventSheet() {
@@ -71,10 +72,10 @@ function EventBody({ eventId }: { eventId: number }) {
     }
   }
 
-  const name = ev.sender_name || (ev.channel === "messenger" ? "Messenger user" : "Commenter");
+  const name = senderName(ev);
   const done = ["sent", "hidden", "resolved"].includes(ev.status);
   const canApprove = !done && (ev.action === "reply" || ev.action === "hide") && ev.status !== "thinking";
-  const outsideWindow = ev.channel === "messenger" && now / 1000 - ev.created_at > MESSENGER_WINDOW_S;
+  const outsideWindow = ev.channel === "dm" && now / 1000 - ev.created_at > MESSAGING_WINDOW_S;
   const draftChanged = draft.trim() !== (ev.reply ?? "").trim();
   const history = [...(detail.data?.history ?? [])].reverse().slice(-8);
 
@@ -93,7 +94,7 @@ function EventBody({ eventId }: { eventId: number }) {
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">{name}</p>
           <DialogDescription className="text-xs text-ink-3">
-            {CHANNEL[ev.channel].label} · <span title={fullTime(ev.created_at)}>{timeAgo(ev.created_at, now)}</span> · #{ev.id}
+            {PLATFORM[ev.platform]?.label} {CHANNEL[ev.channel].label.toLowerCase()} · <span title={fullTime(ev.created_at)}>{timeAgo(ev.created_at, now)}</span> · #{ev.id}
           </DialogDescription>
         </div>
         <StatusBadge status={ev.status} />
@@ -154,7 +155,7 @@ function EventBody({ eventId }: { eventId: number }) {
             <div className="flex items-center justify-between gap-2 px-3 pb-2 text-[11px] text-ink-3">
               <span className="inline-flex items-center gap-1">
                 {outsideWindow ? (
-                  <span className="inline-flex items-center gap-1 text-warning"><Clock className="size-3" />Over 24 h old: Messenger may refuse a reply</span>
+                  <span className="inline-flex items-center gap-1 text-warning"><Clock className="size-3" />Over 24 h old: the platform may refuse a reply</span>
                 ) : (<><Kbd>{modKey}</Kbd><Kbd>Enter</Kbd> to send</>)}
               </span>
               <span className="tabular">{draft.length}/2000</span>

@@ -1,7 +1,7 @@
-"""Webhook server and dashboard for Facebook Page automation.
+"""Webhook server and dashboard for social media automation.
 
 - GET  /webhook  Meta's verification handshake
-- POST /webhook  Page events (Messenger messages, feed comments)
+- POST /webhook  Meta events, parsed by the platform connectors in ./connectors
 - /api/...       Dashboard API (login required), see api.py
 - /              Dashboard UI (built React app in ../web/dist)
 
@@ -29,7 +29,8 @@ import bus
 import db
 from agent import decide
 from config import settings
-from fb_client import hide_comment, reply_to_comment, send_message
+import connectors
+from connectors import Incoming
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("fb_agent")
@@ -132,55 +133,24 @@ async def receive(request: Request, background: BackgroundTasks) -> dict:
         raise HTTPException(status_code=403, detail="Bad signature")
 
     payload = json.loads(body)
-    if payload.get("object") != "page":
-        return {"status": "ignored"}
-
-    for entry in payload.get("entry", []):
-        for event in entry.get("messaging", []):
-            background.add_task(handle_message_event, event)
-        for change in entry.get("changes", []):
-            if change.get("field") == "feed":
-                background.add_task(handle_feed_change, change.get("value", {}))
-
-    return {"status": "ok"}
+    items = [item for c in connectors.all_connectors() for item in c.parse(payload)]
+    for item in items:
+        background.add_task(handle_incoming, item)
+    return {"status": "ok" if items else "ignored"}
 
 
-def handle_message_event(event: dict) -> None:
-    message = event.get("message")
-    if not message or message.get("is_echo"):
-        return  # delivery/read receipts, or our own outgoing messages
-    text = message.get("text")
-    sender_id = event.get("sender", {}).get("id")
-    mid = message.get("mid")
-    if not text or not sender_id or not mid:
-        return
+def handle_incoming(item: Incoming) -> None:
     ev = db.insert_event(
-        channel="messenger", external_id=mid, sender_id=sender_id, text=text, status=db.THINKING
-    )
-    if ev:
-        _process(ev)
-
-
-def handle_feed_change(value: dict) -> None:
-    if value.get("item") != "comment" or value.get("verb") != "add":
-        return
-    comment_id = value.get("comment_id")
-    text = value.get("message")
-    author = value.get("from", {})
-    if not comment_id or not text:
-        return
-    if author.get("id") == settings.page_id:
-        return  # our own reply; answering it would loop
-    ev = db.insert_event(
-        channel="comment",
-        external_id=comment_id,
-        sender_id=author.get("id"),
-        sender_name=author.get("name"),
-        post_id=value.get("post_id"),
-        text=text,
+        platform=item.platform,
+        channel=item.channel,
+        external_id=item.external_id,
+        sender_id=item.sender_id,
+        sender_name=item.sender_name,
+        post_id=item.post_id,
+        text=item.text,
         status=db.THINKING,
     )
-    if ev:
+    if ev:  # None: a retry of something already stored
         _process(ev)
 
 
@@ -188,16 +158,12 @@ def handle_feed_change(value: dict) -> None:
 
 
 def perform(ev: dict, action: str, reply: str = "") -> None:
-    """Carry out an action on Facebook. Raises on Graph API errors."""
+    """Carry out an action through the event's platform connector. Raises on API errors."""
+    connector = connectors.get(ev["platform"])
     if action == "reply":
-        if ev["channel"] == "messenger":
-            send_message(ev["sender_id"], reply)
-        else:
-            reply_to_comment(ev["external_id"], reply)
+        connector.reply(ev, reply)
     elif action == "hide":
-        if ev["channel"] != "comment":
-            raise ValueError("Only comments can be hidden")
-        hide_comment(ev["external_id"])
+        connector.hide(ev)
     else:
         raise ValueError(f"Nothing to perform for action {action!r}")
 
@@ -215,7 +181,7 @@ def graph_error_text(exc: Exception) -> str:
 def _process(ev: dict) -> None:
     bus.publish("event", ev)
     started = time.monotonic()
-    decision = decide(channel=ev["channel"], text=ev["text"])
+    decision = decide(channel=ev["channel"], text=ev["text"], platform=ev["platform"])
     latency_ms = int((time.monotonic() - started) * 1000)
     mode = current_mode()
 
@@ -245,7 +211,7 @@ def _process(ev: dict) -> None:
             log.error("Action %s failed for event %s: %s", decision.action, ev["id"], fields["error"])
 
     updated = db.update_event(ev["id"], **fields)
-    log.info("%s event=%s action=%s status=%s %dms", ev["channel"], ev["id"], decision.action,
+    log.info("%s/%s event=%s action=%s status=%s %dms", ev["platform"], ev["channel"], ev["id"], decision.action,
              fields["status"], latency_ms)
     bus.publish("event", updated)
 

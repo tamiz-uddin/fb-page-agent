@@ -41,7 +41,8 @@ events = sa.Table(
     sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
     sa.Column("created_at", sa.Double, nullable=False),
     sa.Column("updated_at", sa.Double, nullable=False),
-    sa.Column("channel", sa.String(20), nullable=False),          # messenger | comment
+    sa.Column("platform", sa.String(20), nullable=False, server_default="facebook"),  # facebook | instagram
+    sa.Column("channel", sa.String(20), nullable=False),          # dm | comment
     sa.Column("external_id", sa.String(255), nullable=False, unique=True),  # message mid or comment id
     sa.Column("sender_id", sa.String(64)),
     sa.Column("sender_name", sa.String(255)),
@@ -57,6 +58,7 @@ events = sa.Table(
     sa.Index("idx_events_created", "created_at"),
     sa.Index("idx_events_status", "status"),
     sa.Index("idx_events_sender", "sender_id"),
+    sa.Index("idx_events_platform", "platform"),
     sqlite_autoincrement=True,  # never reuse ids: the dashboard orders by id
 )
 
@@ -172,6 +174,7 @@ def get_event(event_id: int) -> dict | None:
 def list_events(
     status: list[str] | None = None,
     channel: str | None = None,
+    platform: str | None = None,
     q: str | None = None,
     sender_id: str | None = None,
     before_id: int | None = None,
@@ -182,6 +185,8 @@ def list_events(
         stmt = stmt.where(events.c.status.in_(status))
     if channel:
         stmt = stmt.where(events.c.channel == channel)
+    if platform:
+        stmt = stmt.where(events.c.platform == platform)
     if sender_id:
         stmt = stmt.where(events.c.sender_id == sender_id)
     if q:
@@ -218,6 +223,10 @@ def stats(now: float | None = None) -> dict:
             r.channel: r.n
             for r in conn.execute(sa.select(events.c.channel, count).where(recent).group_by(events.c.channel))
         }
+        by_platform_24h = {
+            r.platform: r.n
+            for r in conn.execute(sa.select(events.c.platform, count).where(recent).group_by(events.c.platform))
+        }
         total_7d = conn.execute(sa.select(sa.func.count()).where(events.c.created_at >= week_ago)).scalar_one()
         avg_lat, max_lat = conn.execute(
             sa.select(sa.func.avg(events.c.latency_ms), sa.func.max(events.c.latency_ms))
@@ -229,9 +238,9 @@ def stats(now: float | None = None) -> dict:
         hourly_rows = conn.execute(
             sa.select(bucket, events.c.channel, count).where(recent).group_by(bucket, events.c.channel)
         ).all()
-    hourly = [{"hour_start": day_ago + i * 3600, "messenger": 0, "comment": 0} for i in range(24)]
+    hourly = [{"hour_start": day_ago + i * 3600, "dm": 0, "comment": 0} for i in range(24)]
     for r in hourly_rows:
-        if 0 <= r.h < 24 and r.channel in ("messenger", "comment"):
+        if 0 <= r.h < 24 and r.channel in ("dm", "comment"):
             hourly[r.h][r.channel] = r.n
     handled = sum(by_status_24h.get(s, 0) for s in (SENT, HIDDEN, IGNORED))
     total_24h = sum(by_status_24h.values())
@@ -240,6 +249,7 @@ def stats(now: float | None = None) -> dict:
         "total_7d": total_7d,
         "by_status_24h": by_status_24h,
         "by_channel_24h": by_channel_24h,
+        "by_platform_24h": by_platform_24h,
         "needs_attention": attention,
         "auto_handled_rate_24h": round(handled / total_24h, 3) if total_24h else None,
         "avg_latency_ms_24h": int(avg_lat) if avg_lat is not None else None,
@@ -275,3 +285,8 @@ def clear_all() -> None:
     with _tx() as conn:
         conn.execute(sa.delete(events))
         conn.execute(sa.delete(settings_table))
+
+
+def delete_setting(key: str) -> None:
+    with _tx() as conn:
+        conn.execute(sa.delete(settings_table).where(settings_table.c.key == key))

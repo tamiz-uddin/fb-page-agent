@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
@@ -17,6 +17,7 @@ import auth
 import bus
 import db
 import fb_client
+import security
 from agent import decide
 from config import settings
 
@@ -30,6 +31,7 @@ User = Depends(auth.require_user)
 class LoginBody(BaseModel):
     username: str = Field(max_length=100)
     password: str = Field(max_length=200)
+    code: str | None = Field(default=None, max_length=20)  # authenticator or recovery code
 
 
 @router.post("/login")
@@ -42,6 +44,13 @@ def login(body: LoginBody, request: Request) -> dict:
     if not (user_ok and pw_ok):
         auth.record_failure(ip)
         raise HTTPException(status_code=401, detail="Wrong username or password")
+    if security.enabled():
+        if not body.code:
+            # Password was right; ask for the second step. Not counted as a failure.
+            raise HTTPException(status_code=401, detail="two_factor_required")
+        if not security.verify(body.code):
+            auth.record_failure(ip)  # wrong codes count towards the same lockout
+            raise HTTPException(status_code=401, detail="Wrong or already used code")
     auth.clear_failures(ip)
     request.session.clear()
     request.session["user"] = settings.admin_username
@@ -59,21 +68,76 @@ def me(user: str = User) -> dict:
     return {"user": user}
 
 
+# --------------------------------------------------------------------------- two-step sign-in
+
+
+class CodeBody(BaseModel):
+    code: str = Field(min_length=6, max_length=20)
+
+
+def _require_code(request: Request, code: str) -> None:
+    """Sensitive security changes need a current code; wrong ones count towards the lockout."""
+    ip = auth.client_ip(request)
+    if auth.too_many_failures(ip):
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
+    if not security.verify(code):
+        auth.record_failure(ip)
+        raise HTTPException(status_code=400, detail="Wrong or already used code")
+
+
+@router.get("/security")
+def security_status(_: str = User) -> dict:
+    return {"two_factor": security.enabled(), "recovery_codes_left": security.recovery_codes_left()}
+
+
+@router.post("/security/2fa/setup")
+def two_factor_setup(user: str = User) -> dict:
+    if security.enabled():
+        raise HTTPException(status_code=409, detail="Two-step sign-in is already on")
+    return security.begin_setup(user)
+
+
+@router.post("/security/2fa/enable")
+def two_factor_enable(body: CodeBody, request: Request, _: str = User) -> dict:
+    ip = auth.client_ip(request)
+    if auth.too_many_failures(ip):
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
+    codes = security.confirm_setup(body.code)
+    if codes is None:
+        auth.record_failure(ip)
+        raise HTTPException(status_code=400, detail="That code did not match. Check the time on your phone and try again.")
+    return {"recovery_codes": codes}
+
+
+@router.post("/security/2fa/disable")
+def two_factor_disable(body: CodeBody, request: Request, _: str = User) -> dict:
+    _require_code(request, body.code)
+    security.disable()
+    return {"two_factor": False}
+
+
+@router.post("/security/recovery-codes")
+def recovery_codes(body: CodeBody, request: Request, _: str = User) -> dict:
+    _require_code(request, body.code)
+    return {"recovery_codes": security.regenerate_recovery_codes()}
+
+
 # --------------------------------------------------------------------------- events
 
 
 @router.get("/events")
 def list_events(
     status: str | None = None,
-    channel: Literal["messenger", "comment"] | None = None,
-    q: str | None = None,
+    channel: Literal["dm", "comment"] | None = None,
+    platform: str | None = Query(default=None, max_length=20),
+    q: str | None = Query(default=None, max_length=200),
     sender_id: str | None = None,
     before_id: int | None = None,
     limit: int = 50,
     _: str = User,
 ) -> list[dict]:
     statuses = [s for s in (status or "").split(",") if s] or None
-    return db.list_events(statuses, channel, q, sender_id, before_id, limit)
+    return db.list_events(statuses, channel, platform, q, sender_id, before_id, limit)
 
 
 def _event_or_404(event_id: int) -> dict:
@@ -86,7 +150,9 @@ def _event_or_404(event_id: int) -> dict:
 @router.get("/events/{event_id}")
 def get_event(event_id: int, _: str = User) -> dict:
     ev = _event_or_404(event_id)
-    history = db.list_events(sender_id=ev["sender_id"], limit=20) if ev["sender_id"] else []
+    history = (
+        db.list_events(sender_id=ev["sender_id"], platform=ev["platform"], limit=20) if ev["sender_id"] else []
+    )
     return {"event": ev, "history": [h for h in history if h["id"] != event_id]}
 
 
@@ -226,7 +292,8 @@ def put_knowledge(body: KnowledgeBody, _: str = User) -> dict:
 
 
 class PlaygroundBody(BaseModel):
-    channel: Literal["messenger", "comment"]
+    channel: Literal["dm", "comment"]
+    platform: Literal["facebook", "instagram"] = "facebook"
     text: str = Field(min_length=1, max_length=2000)
 
 
@@ -234,7 +301,7 @@ class PlaygroundBody(BaseModel):
 async def playground(body: PlaygroundBody, _: str = User) -> dict:
     """Ask the agent what it would do. Nothing is stored or posted."""
     started = time.monotonic()
-    decision = await run_in_threadpool(decide, body.channel, body.text)
+    decision = await run_in_threadpool(decide, body.channel, body.text, body.platform)
     return {**decision.model_dump(), "latency_ms": int((time.monotonic() - started) * 1000)}
 
 

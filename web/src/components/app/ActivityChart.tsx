@@ -9,7 +9,7 @@ const W = 720;
 const H = 200;
 const PAD = { top: 12, right: 8, bottom: 26, left: 32 };
 const SERIES = [
-  { key: "messenger" as const, label: "Messenger", color: "var(--color-series-messenger)" },
+  { key: "dm" as const, label: "Direct messages", color: "var(--color-series-dm)" },
   { key: "comment" as const, label: "Comments", color: "var(--color-series-comment)" },
 ];
 
@@ -29,14 +29,14 @@ export function ActivityChart({ data }: { data: Stats["hourly_24h"] }) {
   const [hover, setHover] = useState<number | null>(null);
   const [table, setTable] = useState(false);
 
-  const max = useMemo(() => niceMax(Math.max(0, ...data.map((d) => d.messenger + d.comment))), [data]);
+  const max = useMemo(() => niceMax(Math.max(0, ...data.map((d) => d.dm + d.comment))), [data]);
   const innerW = W - PAD.left - PAD.right;
   const innerH = H - PAD.top - PAD.bottom;
   const slot = innerW / data.length;
   const barW = Math.max(4, slot - 6);
   const y = (v: number) => PAD.top + innerH - (v / max) * innerH;
   const ticks = [0, max / 2, max];
-  const total = data.reduce((s, d) => s + d.messenger + d.comment, 0);
+  const total = data.reduce((s, d) => s + d.dm + d.comment, 0);
 
   return (
     <div>
@@ -58,13 +58,13 @@ export function ActivityChart({ data }: { data: Stats["hourly_24h"] }) {
         <div className="max-h-56 overflow-y-auto rounded-lg border border-line">
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-panel-2 text-ink-3">
-              <tr><th className="px-3 py-2 text-left font-medium">Hour</th><th className="px-3 py-2 text-right font-medium">Messenger</th><th className="px-3 py-2 text-right font-medium">Comments</th></tr>
+              <tr><th className="px-3 py-2 text-left font-medium">Hour</th><th className="px-3 py-2 text-right font-medium">Direct messages</th><th className="px-3 py-2 text-right font-medium">Comments</th></tr>
             </thead>
             <tbody>
               {data.map((d) => (
                 <tr key={d.hour_start} className="border-t border-line">
                   <td className="px-3 py-1.5 text-ink-2">{hourLabel(d.hour_start)}</td>
-                  <td className="px-3 py-1.5 text-right">{d.messenger}</td>
+                  <td className="px-3 py-1.5 text-right">{d.dm}</td>
                   <td className="px-3 py-1.5 text-right">{d.comment}</td>
                 </tr>
               ))}
@@ -74,7 +74,7 @@ export function ActivityChart({ data }: { data: Stats["hourly_24h"] }) {
       ) : (
         <div className="relative">
           <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img"
-            aria-label={`Messages and comments per hour, last 24 hours: ${total} in total`}>
+            aria-label={`Direct messages and comments per hour, last 24 hours: ${total} in total`}>
             {ticks.map((t) => (
               <g key={t}>
                 <line x1={PAD.left} x2={W - PAD.right} y1={y(t)} y2={y(t)} stroke={t === 0 ? "var(--line-strong)" : "var(--line)"} strokeWidth={1} />

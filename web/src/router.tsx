@@ -1,6 +1,6 @@
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent, useNavigate } from "@tanstack/react-router";
 import { AppShell } from "@/components/app/AppShell";
-import type { Channel } from "@/lib/api";
+import type { Channel, Platform } from "@/lib/api";
 import { Overview } from "@/pages/Overview";
 
 // ?event=<id> opens a conversation over any page, so links to one can be shared.
@@ -20,6 +20,7 @@ export interface ActivitySearch {
   q?: string;
   status?: string;
   channel?: Channel;
+  platform?: Platform;
 }
 
 const routes = [
@@ -32,7 +33,8 @@ const routes = [
     validateSearch: (s: Record<string, unknown>): ActivitySearch => ({
       ...(typeof s.q === "string" && s.q ? { q: s.q } : {}),
       ...(typeof s.status === "string" && s.status ? { status: s.status } : {}),
-      ...(s.channel === "messenger" || s.channel === "comment" ? { channel: s.channel } : {}),
+      ...(s.channel === "dm" || s.channel === "comment" ? { channel: s.channel } : {}),
+      ...(s.platform === "facebook" || s.platform === "instagram" ? { platform: s.platform } : {}),
     }),
   }),
   createRoute({ getParentRoute: () => rootRoute, path: "/knowledge", component: lazyRouteComponent(() => import("@/pages/Knowledge"), "KnowledgePage") }),
