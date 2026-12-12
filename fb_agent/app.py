@@ -171,6 +171,13 @@ def _paused_reason(contact: dict) -> str:
     return f"You paused the agent for this person until {until}. Reply yourself from the Inbox."
 
 
+def _always_reply_active(ev: dict) -> bool:
+    """Always-reply applies to personal DMs only (comments/business keep
+    today's rules). Pause, sleep queue and dry-run still override it."""
+    return (ev.get("channel") == "dm" and training.scope() == "personal"
+            and autonomy.always_reply_enabled())
+
+
 def deliver(ev: dict) -> dict:
     """Send a reply that waited for its natural time (ev is already claimed as sending).
 
@@ -195,7 +202,10 @@ def deliver(ev: dict) -> dict:
     if paused:
         updated = db.update_event(ev["id"], status=db.DRAFT, send_at=None,
                                   reason=f"{ev.get('reason') or ''} Held: {_paused_reason(paused)}".strip())
-    elif mode != "auto":  # the owner switched to review or dry run while it waited
+    elif mode != "auto" and not (mode == "review" and _always_reply_active(ev)):
+        # The owner switched to review or dry run while it waited. Review
+        # does not hold an Always-reply message (that is the point of the
+        # switch); dry-run and pause above still do.
         updated = db.update_event(ev["id"], status=db.DRAFT if mode == "review" else db.DRY_RUN, send_at=None,
                                   reason=f"{ev.get('reason') or ''} Held: the mode changed before it was sent.".strip())
     else:
@@ -556,12 +566,15 @@ def _process(ev: dict, attachments=()) -> None:
                              media_status=understanding.media_status) or ev
     context = assistant_context(ev)
     scope = training.scope()
+    always_reply = (ev["channel"] == "dm" and scope == "personal"
+                    and autonomy.always_reply_enabled())
     decision = decide(channel=ev["channel"], text=media.prompt_text(ev["text"], understanding),
                       platform=ev["platform"], context=context, scope=scope,
                       image=understanding.image,
-                      media_understood=bool(understanding.media_text))
+                      media_understood=bool(understanding.media_text),
+                      always_reply=always_reply)
     mode = current_mode()
-    send, note = autonomy.may_send(decision, mode, ev)
+    send, note = autonomy.may_send(decision, mode, ev, always_reply=always_reply)
     # Recheck the pause immediately before acting: the owner may have paused
     # this person while the LLM was deciding. The proposal is kept as a draft.
     paused = _paused_contact(ev) if decision.action in ("reply", "hide") else None
@@ -573,12 +586,13 @@ def _process(ev: dict, attachments=()) -> None:
     # owner review with the draft attached, whatever the trust rule says.
     critic_result = None
     if send and decision.action == "reply" and not paused:
-        critic_result = critic.review_event(ev, decision, scope)
+        critic_result = critic.review_event(ev, decision, scope, always_reply=always_reply)
         if critic_result is not None:
             if critic_result.verdict == "revised":
                 decision = decision.model_copy(update={"reply": critic_result.reply})
             elif critic_result.verdict == "escalate":
-                send, note = autonomy.may_send(decision, mode, ev, critic_verdict="escalate")
+                send, note = autonomy.may_send(decision, mode, ev, critic_verdict="escalate",
+                                               always_reply=always_reply)
                 note = None  # the critic note below says why, with flag codes
             paused = _paused_contact(ev)  # the critic may have taken a while
 

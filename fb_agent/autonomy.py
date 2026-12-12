@@ -6,6 +6,11 @@
 - Per-person limit: at most N automatic replies to one person per hour.
 - Circuit breaker: several failed sends in a few minutes switch the global
   mode to review and tell the owner.
+- Always-reply (owner opt-in, off by default, personal DMs): every genuine
+  message gets a sent reply — trust rules, low confidence, the per-person
+  rate limit, review mode and a critic hold no longer wait for approval.
+  Dry-run still blocks (it is the owner's test switch), and per-person
+  pause / sleep-hours queue are enforced in app.py, not here.
 """
 import json
 import logging
@@ -26,6 +31,14 @@ BREAKER_ERRORS = 3
 BREAKER_WINDOW = 600
 
 
+def always_reply_enabled() -> bool:
+    """Owner opt-in; dashboard value wins, ALWAYS_REPLY_ENABLED is the default."""
+    import config
+
+    raw = db.get_setting("always_reply_enabled")
+    return (raw == "true") if raw is not None else config.settings.always_reply_enabled
+
+
 def settings() -> dict:
     trust = {**DEFAULT_TRUST, **json.loads(db.get_setting("trust", "{}") or "{}")}
     return {
@@ -35,6 +48,7 @@ def settings() -> dict:
         # Memory 2.0 (structured facts/loops/recall): off until the owner opts in.
         "memory2_enabled": db.get_setting("memory2_enabled", "false") == "true",
         "voice_enabled": db.get_setting("voice_enabled", "true") == "true",
+        "always_reply_enabled": always_reply_enabled(),
         "digest_enabled": db.get_setting("digest_enabled", "true") == "true",
         "digest_hour": int(db.get_setting("digest_hour", "21")),
         # Self-check critic (Phase 3): off by default, personal DMs first,
@@ -62,7 +76,8 @@ def save(values: dict) -> dict:
         db.set_setting("rate_limit_per_hour", str(max(0, min(int(values["rate_limit_per_hour"]), 100))))
     if "digest_hour" in values:
         db.set_setting("digest_hour", str(max(0, min(int(values["digest_hour"]), 23))))
-    for key in ("memory_enabled", "memory2_enabled", "voice_enabled", "digest_enabled"):
+    for key in ("memory_enabled", "memory2_enabled", "voice_enabled", "digest_enabled",
+                "always_reply_enabled"):
         if key in values:
             db.set_setting(key, "true" if values[key] else "false")
     critic.save(values)
@@ -70,16 +85,25 @@ def save(values: dict) -> dict:
 
 
 def may_send(decision: Decision, mode: str, ev: dict,
-             critic_verdict: str | None = None) -> tuple[bool, str | None]:
+             critic_verdict: str | None = None,
+             always_reply: bool = False) -> tuple[bool, str | None]:
     """Whether the agent may carry out a reply/hide itself. Returns (send, note for the owner).
 
     A critic "escalate" verdict (Phase 3) forces owner review regardless of
     trust rule or mode; "ok"/"revised" leave the normal rules in charge.
+
+    always_reply (owner opt-in, personal DMs only — the caller scopes it):
+    a reply sends without approval whatever the trust rule, confidence,
+    rate limit, review mode or critic verdict say. Dry-run still blocks:
+    it is the owner's explicit test switch, and Always-reply must never
+    turn a test into a real send. Hides keep the normal rules.
     """
-    if critic_verdict == "escalate":
-        return False, "The self-check held this reply for you."
     if mode == "dry_run":
         return False, None
+    if always_reply and decision.action == "reply":
+        return True, None
+    if critic_verdict == "escalate":
+        return False, "The self-check held this reply for you."
     cfg = settings()
     rule = cfg["trust"].get(decision.topic, "default")
     send = mode == "auto"

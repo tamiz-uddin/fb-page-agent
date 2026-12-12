@@ -194,6 +194,7 @@ export interface AssistantSettings {
   critic_scope: CriticScope;
   critic_daily_cap: number;
   critic_llm_calls_today: number;
+  always_reply_enabled: boolean;
 }
 
 export interface Insights {

@@ -99,6 +99,10 @@ export function AssistantCard() {
                 </Row>
               </>
             )}
+            <Row label="Always reply (personal DMs)"
+              hint="On: the agent answers every genuine personal DM itself — any mood (funny, romantic, sad, angry), bridging unclear context instead of ignoring it or waiting for your approval. Trust rules, low confidence, the hourly limit, Review-first and the self-check no longer hold replies (the self-check may still revise once). Still respected: per-person pause, sleep hours, and Dry run. Spam/scam is still not answered. Hard boundaries stay: sexual/flirty matching only with a person stored as your partner AND marked adult (18+) in People notes/tags — otherwise it bridges non-sexually; never minors, never commitments (money/plans get a non-committal reply + follow-up for you), crisis gets a caring reply, illegal requests are deflected, and it never claims to be human. Test it in the Playground first.">
+              <OnOff value={s.always_reply_enabled} label="Always reply" disabled={save.isPending} onChange={(v) => save.mutate({ always_reply_enabled: v })} />
+            </Row>
             <Row label="Write in my voice" hint="Use your style profile and past replies (see Training).">
               <OnOff value={s.voice_enabled} label="Write in my voice" disabled={save.isPending} onChange={(v) => save.mutate({ voice_enabled: v })} />
             </Row>

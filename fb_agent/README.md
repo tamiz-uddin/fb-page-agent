@@ -84,6 +84,22 @@ A business Page instead? Keep scope "conversation"/"business" and copy
 
 ## Advanced features
 
+- **Always reply** (optional, off by default; Settings > Assistant > Always
+  reply, or `ALWAYS_REPLY_ENABLED=true`): personal DMs only. Every genuine
+  message gets a sent reply — any mood (funny, romantic, sad, angry, bored),
+  unclear context is bridged to a nearby topic instead of stalling — with no
+  ignore/escalate/review wait: trust rules, low confidence, the hourly limit,
+  Review-first mode and a self-check hold no longer block (the self-check may
+  still revise once; the best version sends). Still respected, because you
+  set them: per-person pause, sleep-hours queue, and Dry run. Spam/scam is
+  still not answered, and comments/business scopes are unchanged. Hard
+  boundaries stay: sexual/flirty matching only with a person stored as your
+  partner **and** marked adult (18+) in People notes/tags (otherwise a warm
+  non-sexual bridge; never minors, never non-consensual), money/plans/
+  commitments get a non-committal reply + follow-up flag for you (never a
+  promise), crisis gets a caring reply encouraging real help, illegal
+  requests are deflected, and it never claims to be human. Try it in the
+  Playground (which honours the switch) before turning it on live.
 - **Per-person pause**: People page > Pause 8h/24h — that person's messages become
   your drafts until you resume (stored as `contacts.paused_until`).
 - **Learns from your edits**: topics you keep rewriting automatically switch to
