@@ -27,7 +27,7 @@ export function PagePage() {
   const choose = (t: Tab) => { setTab(t); window.history.replaceState(null, "", `#${t}`); };
 
   return (
-    <div className="pb-12">
+    <div>
       <PageHeader title={profile.data?.name ?? "Your Page"}
         subtitle="Everything on your Facebook Page: posts, comments, profile and insights."
         right={
@@ -38,7 +38,7 @@ export function PagePage() {
               { value: "insights", label: <><ChartColumn className="size-4" />Insights</> },
             ]} />
         } />
-      <div className="px-4 lg:px-8">
+      <div className="page-body">
         {profile.error && (
           <QueryError className="mb-4" title="Couldn't load your Page" error={profile.error}
             retrying={profile.isFetching} onRetry={() => profile.refetch()} />
@@ -65,7 +65,7 @@ function PostsTab() {
   const post = posts.find((p) => p.id === selected) ?? null;
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
       <div className="space-y-3">
         {(scheduled.data?.length ?? 0) > 0 && (
           <Card className="p-4">
@@ -151,7 +151,7 @@ function PostPanel({ post, onDeleted }: { post: PagePost; onDeleted: () => void 
           <a href={post.permalink_url} target="_blank" rel="noreferrer noopener"
             className="inline-flex items-center gap-1 text-xs text-accent hover:underline">Open on Facebook<ExternalLink className="size-3" /></a>
         )} />
-      <div className="space-y-4 p-5">
+      <div className="space-y-4 p-4">
         {post.picture && <img src={pageImage(post.picture)!} alt="" className="max-h-64 w-full rounded-lg object-cover" />}
         {editing ? (
           <div className="space-y-2">
@@ -171,7 +171,7 @@ function PostPanel({ post, onDeleted }: { post: PagePost; onDeleted: () => void 
           <QueryError title="Couldn't load post insights" error={stats.error}
             retrying={stats.isFetching} onRetry={() => stats.refetch()} />
         )}
-        <div className="grid grid-cols-4 gap-2 text-center">
+        <div className="grid grid-cols-2 gap-2 text-center min-[420px]:grid-cols-4">
           <Stat label="Views" value={metric("post_media_view")} />
           <Stat label="Reach" value={metric("post_total_media_view_unique")} />
           <Stat label="Clicks" value={metric("post_clicks")} />
@@ -250,19 +250,19 @@ function Comments({ postId }: { postId: string }) {
                 <p className="mt-0.5 whitespace-pre-wrap text-sm">{c.message}</p>
                 <div className="mt-1.5 flex flex-wrap gap-3 text-[11px] text-ink-3">
                   {c.can_reply && (
-                    <button className="inline-flex items-center gap-1 hover:text-accent disabled:pointer-events-none disabled:opacity-50"
+                    <button className="inline-flex min-h-8 items-center gap-1 px-1 hover:text-accent disabled:pointer-events-none disabled:opacity-50"
                       disabled={reply.isPending} onClick={() => { setReplyTo(c.id); setText(""); }}>
                       <Reply className="size-3" />Reply
                     </button>
                   )}
                   {c.can_hide && !c.is_page && (
-                    <button className="inline-flex items-center gap-1 hover:text-ink disabled:pointer-events-none disabled:opacity-50"
+                    <button className="inline-flex min-h-8 items-center gap-1 px-1 hover:text-ink disabled:pointer-events-none disabled:opacity-50"
                       disabled={hide.isPending} onClick={() => hide.mutate(c)}>
                       {c.hidden ? <><Eye className="size-3" />Unhide</> : <><EyeOff className="size-3" />Hide</>}
                     </button>
                   )}
                   {c.can_remove && (
-                    <button className="inline-flex items-center gap-1 hover:text-critical disabled:pointer-events-none disabled:opacity-50"
+                    <button className="inline-flex min-h-8 items-center gap-1 px-1 hover:text-critical disabled:pointer-events-none disabled:opacity-50"
                       disabled={del.isPending} onClick={() => setToDelete(c)}>
                       <Trash2 className="size-3" />Delete
                     </button>
@@ -313,13 +313,13 @@ function ProfileTab() {
     return <QueryError title="Couldn't load Page details" error={q.error}
       retrying={q.isFetching} onRetry={() => q.refetch()} />;
   }
-  if (!f || !q.data) return <Card className="p-5"><Skeleton className="h-48" /></Card>;
+  if (!f || !q.data) return <Card className="p-4"><Skeleton className="h-48" /></Card>;
   const dirty = JSON.stringify(f) !== JSON.stringify(q.data);
   const set = (patch: Partial<PageProfile>) => setF({ ...f, ...patch });
   const hour = (k: string, v: string) => set({ hours: { ...f.hours, [k]: v } });
 
   return (
-    <div className="grid max-w-5xl gap-5 lg:grid-cols-[18rem_minmax(0,1fr)]">
+    <div className="grid max-w-5xl gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
       <Card className="overflow-hidden lg:self-start">
         {f.cover ? <img src={pageImage(f.cover)!} alt="" className="h-24 w-full object-cover" /> : <div className="h-24 bg-panel-2" />}
         <div className="-mt-8 px-4 pb-4">
@@ -333,7 +333,7 @@ function ProfileTab() {
       </Card>
       <Card>
         <CardHeader title="Page details" subtitle="Saved straight to Facebook. Name and category are changed on Facebook itself." />
-        <div className="space-y-4 p-5">
+        <div className="space-y-4 p-4">
           <Field label={`Short description · ${f.about.length}/100`}>
             <Input maxLength={100} value={f.about} onChange={(e) => set({ about: e.target.value })} />
           </Field>
@@ -353,10 +353,10 @@ function ProfileTab() {
               {DAYS.map(([d, name]) => (
                 <div key={d} className="flex items-center gap-2 px-3 py-1.5 text-sm">
                   <span className="w-24 text-ink-2">{name}</span>
-                  <Input type="time" aria-label={`${name} opens`} value={f.hours[`${d}_1_open`] ?? ""} className="h-8 w-28"
+                  <Input type="time" aria-label={`${name} opens`} value={f.hours[`${d}_1_open`] ?? ""} className="h-10 w-32 sm:h-8 sm:w-28"
                     onChange={(e) => hour(`${d}_1_open`, e.target.value)} />
                   <span className="text-ink-3">–</span>
-                  <Input type="time" aria-label={`${name} closes`} value={f.hours[`${d}_1_close`] ?? ""} className="h-8 w-28"
+                  <Input type="time" aria-label={`${name} closes`} value={f.hours[`${d}_1_close`] ?? ""} className="h-10 w-32 sm:h-8 sm:w-28"
                     onChange={(e) => hour(`${d}_1_close`, e.target.value)} />
                   {!f.hours[`${d}_1_open`] && <span className="text-xs text-ink-3">Closed</span>}
                 </div>
@@ -404,7 +404,7 @@ function InsightsTab() {
           {Object.entries(d.metrics).map(([k, m]) => (
             <Card key={k} className="p-4">
               <p className="text-xs text-ink-3">{METRIC_LABEL[k] ?? k}</p>
-              <p className="tabular mt-1 text-2xl font-semibold">{m.total.toLocaleString()}</p>
+              <p className="tabular mt-1 text-xl font-semibold">{m.total.toLocaleString()}</p>
               <Bars series={m.series.map((s) => s.value)} />
             </Card>
           ))}

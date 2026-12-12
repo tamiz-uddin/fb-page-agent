@@ -46,7 +46,7 @@ export function TelegramCard() {
       <CardHeader title="Telegram approvals"
         subtitle="Drafts, escalations and failures come to your phone with Send, Edit and Skip buttons."
         icon={<Send />} />
-      <div className="flex flex-wrap items-center gap-4 p-5">
+      <div className="flex flex-wrap items-center gap-4 p-4">
         <span className={cn("grid size-10 place-items-center rounded-xl",
           connected ? "bg-good/12 text-good" : "bg-panel-2 text-ink-3")}>
           <Send className="size-5" />
@@ -79,13 +79,13 @@ export function TelegramCard() {
       </div>
 
       {status.isError && !s && (
-        <div className="px-5 pb-5">
+        <div className="px-4 pb-4">
           <QueryError title="Couldn't load Telegram status" error={status.error}
             retrying={status.isFetching} onRetry={() => status.refetch()} />
         </div>
       )}
       {pairing && !connected && (
-        <div className="px-5 pb-5">
+        <div className="px-4 pb-4">
           <Alert tone="info">
             Telegram should have opened. Press <strong>Start</strong> in the chat with the bot.
             If it did not open, <a className="font-medium underline" href={pairing.link} target="_blank"
@@ -95,7 +95,7 @@ export function TelegramCard() {
         </div>
       )}
       {s && !s.configured && (
-        <div className="px-5 pb-5">
+        <div className="px-4 pb-4">
           <Alert tone="info">
             <ol className="list-decimal space-y-1 pl-4">
               <li>In Telegram, message <strong>@BotFather</strong>, send <Kbd>/newbot</Kbd> and follow the steps.</li>
@@ -106,7 +106,7 @@ export function TelegramCard() {
         </div>
       )}
       {s?.error && (
-        <div className="px-5 pb-5">
+        <div className="px-4 pb-4">
           <Alert tone="warning">Telegram said: {s.error}. Check TELEGRAM_BOT_TOKEN in the server's .env.</Alert>
         </div>
       )}

@@ -12,7 +12,7 @@ export function DropdownContent({ className, ...props }: ComponentProps<typeof M
       <M.Content
         sideOffset={6}
         className={cn(
-          "z-50 min-w-52 overflow-hidden rounded-xl border border-line-strong bg-panel p-1 shadow-pop data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
+          "z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-52 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-line-strong bg-panel p-1 shadow-pop data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
           className,
         )}
         {...props}
@@ -22,7 +22,7 @@ export function DropdownContent({ className, ...props }: ComponentProps<typeof M
 }
 
 const item =
-  "relative flex cursor-default select-none items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-ink-2 outline-none data-[highlighted]:bg-hover data-[highlighted]:text-ink [&_svg]:size-4 [&_svg]:text-ink-3";
+  "relative flex min-h-10 cursor-default select-none items-center gap-2 rounded-md px-2.5 py-2 text-sm sm:min-h-0 sm:py-1.5 text-ink-2 outline-none data-[highlighted]:bg-hover data-[highlighted]:text-ink [&_svg]:size-4 [&_svg]:text-ink-3";
 
 export function DropdownItem({ className, ...props }: ComponentProps<typeof M.Item>) {
   return <M.Item className={cn(item, className)} {...props} />;

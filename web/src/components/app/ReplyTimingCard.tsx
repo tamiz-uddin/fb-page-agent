@@ -57,13 +57,13 @@ export function ReplyTimingCard() {
 
   if (q.isError && !t) {
     return (
-      <Card className="p-5">
+      <Card className="p-4">
         <QueryError title="Couldn't load reply timing" error={q.error}
           retrying={q.isFetching} onRetry={() => q.refetch()} />
       </Card>
     );
   }
-  if (!t) return <Card className="p-5"><Skeleton className="h-24 w-full" /></Card>;
+  if (!t) return <Card className="p-4"><Skeleton className="h-24 w-full" /></Card>;
   const preset = custom ? "custom" : presetOf(t);
   const on = t.enabled;
 
@@ -132,7 +132,7 @@ export function ReplyTimingCard() {
                 <Toggle label="Sleep hours" checked={t.sleep_enabled} disabled={save.isPending} onChange={(v) => save.mutate({ sleep_enabled: v })} />
               </div>
             </Row>
-            <p className="px-5 py-3 text-[11px] leading-relaxed text-ink-3">
+            <p className="px-4 py-2.5 text-[11px] leading-relaxed text-ink-3">
               Upset or worried people get a quicker answer; a live back-and-forth is quicker too. Now: {fmt(t.min_seconds)} to {fmt(t.max_seconds)}.
               Waiting replies show in the Inbox with a countdown, Send now and Hold.
             </p>
@@ -145,7 +145,7 @@ export function ReplyTimingCard() {
 
 function Row({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
         <p className="text-sm font-medium">{title}</p>
         {hint && <p className="mt-0.5 text-xs text-ink-3">{hint}</p>}

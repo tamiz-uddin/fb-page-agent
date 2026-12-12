@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { ChevronsUpDown, LogOut, Menu, Monitor, Moon, Search, Sun } from "lucide-react";
+import { ChevronsUpDown, Ellipsis, LogOut, Menu, Monitor, Moon, Search, Sun } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Dialog, SheetContent } from "@/components/ui/dialog";
 import {
@@ -31,23 +31,28 @@ export function AppShell() {
   return (
     <TooltipProvider delayDuration={300}>
         <div className="app-glow flex h-full">
-          <aside className="hidden w-64 shrink-0 border-r border-line bg-panel/70 backdrop-blur-xl lg:block">
+          <a href="#main"
+            className="sr-only z-[60] rounded-lg bg-panel px-3 py-2 text-sm font-medium shadow-pop focus:not-sr-only focus:absolute focus:left-3 focus:top-3">
+            Skip to content
+          </a>
+          <aside className="hidden w-60 shrink-0 border-r border-line bg-panel/70 backdrop-blur-xl lg:block xl:w-64">
             <Sidebar />
           </aside>
           <Dialog open={mobileOpen} onOpenChange={setMobileOpen}>
-            <SheetContent title="Menu" className="left-0 right-auto max-w-72 border-l-0 border-r data-[state=open]:slide-in-from-left-8 data-[state=closed]:slide-out-to-left-8">
+            <SheetContent title="Menu" className="left-0 right-auto w-72 max-w-[85vw] border-l-0 border-r sm:max-w-72 data-[state=open]:slide-in-from-left-8 data-[state=closed]:slide-out-to-left-8">
               <Sidebar />
             </SheetContent>
           </Dialog>
 
           <div className="flex min-w-0 flex-1 flex-col">
             <Topbar onMenu={() => setMobileOpen(true)} onSearch={() => setPaletteOpen(true)} />
-            <main className="relative flex-1 overflow-y-auto">
+            <main id="main" tabIndex={-1} className="relative flex-1 overflow-y-auto outline-none">
               <div key={pathname} className="animate-in fade-in-0 slide-in-from-bottom-1 duration-200">
                 <Outlet />
               </div>
             </main>
           </div>
+          <BottomNav onMore={() => setMobileOpen(true)} />
         </div>
         <EventSheet />
         <CommandMenu open={paletteOpen} onOpenChange={setPaletteOpen} />
@@ -62,7 +67,7 @@ function Sidebar() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-3 px-5 pb-4 pt-5">
+      <div className="flex items-center gap-2.5 px-4 pb-3 pt-4">
         <Logo />
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold tracking-tight">Page Agent</p>
@@ -70,18 +75,18 @@ function Sidebar() {
         </div>
       </div>
 
-      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-2" aria-label="Main">
+      <nav className="flex-1 space-y-4 overflow-y-auto px-2.5 py-1.5" aria-label="Main">
         {NAV_GROUPS.map((g) => (
           <div key={g.label}>
-            <p className="px-3 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-ink-3">{g.label}</p>
+            <p className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-ink-3">{g.label}</p>
             <ul className="space-y-0.5">
               {g.items.map(({ to, label, icon: Icon }) => {
                 const active = pathname === to;
                 return (
                   <li key={to} className="relative">
                     {active && <span className="absolute inset-0 rounded-lg border border-line bg-panel-2 shadow-card" />}
-                    <Link to={to} search={{}}
-                      className={cn("relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
+                    <Link to={to} search={{}} aria-current={active ? "page" : undefined}
+                      className={cn("relative flex min-h-11 items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors lg:min-h-9 lg:py-1.5",
                         active ? "font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink")}>
                       <Icon className={cn("size-4", active ? "text-accent" : "text-ink-3")} aria-hidden />
                       <span className="flex-1">{label}</span>
@@ -101,7 +106,7 @@ function Sidebar() {
         ))}
       </nav>
 
-      <div className="space-y-2 border-t border-line p-3">
+      <div className="space-y-1.5 border-t border-line p-2.5">
         <ModeSwitcher />
         <UserMenu />
       </div>
@@ -111,11 +116,11 @@ function Sidebar() {
 
 function Logo() {
   return (
-    <div className="relative grid size-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-accent to-violet shadow-pop">
-      <svg viewBox="0 0 32 32" className="size-5" aria-hidden>
+    <div className="relative grid size-8 shrink-0 place-items-center rounded-[10px] bg-gradient-to-br from-accent to-violet shadow-pop">
+      <svg viewBox="0 0 32 32" className="size-[18px]" aria-hidden>
         <path d="M8 11h16M8 16h11M8 21h7" stroke="white" strokeWidth="2.6" strokeLinecap="round" />
       </svg>
-      <span className="absolute inset-0 rounded-xl ring-1 ring-inset ring-white/20" />
+      <span className="absolute inset-0 rounded-[10px] ring-1 ring-inset ring-white/20" />
     </div>
   );
 }
@@ -128,7 +133,7 @@ function ModeSwitcher() {
   const mode = settings.data?.mode;
   return (
     <Dropdown>
-      <DropdownTrigger className="flex w-full items-center gap-2.5 rounded-lg border border-line bg-panel-2/60 px-3 py-2 text-left transition-colors hover:border-line-strong">
+      <DropdownTrigger className="flex min-h-11 w-full items-center gap-2.5 rounded-lg border border-line bg-panel-2/60 px-2.5 py-1.5 text-left lg:min-h-0 transition-colors hover:border-line-strong">
         <span className={cn("size-2 rounded-full", mode ? MODE_DOT[mode] : "bg-line-strong")} />
         <span className="min-w-0 flex-1">
           <span className="block text-[11px] text-ink-3">Agent mode</span>
@@ -158,7 +163,7 @@ function UserMenu() {
   const { pref, setPref } = useTheme();
   return (
     <Dropdown>
-      <DropdownTrigger className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover">
+      <DropdownTrigger className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left lg:min-h-0 transition-colors hover:bg-hover">
         <Avatar name={user ?? "?"} className="size-7" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{user}</span>
@@ -193,24 +198,24 @@ function Topbar({ onMenu, onSearch }: { onMenu: () => void; onSearch: () => void
   const current = NAV_ITEMS.find((n) => n.to === pathname);
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-canvas/75 px-4 backdrop-blur-xl lg:px-8">
-      <button onClick={onMenu} aria-label="Open menu" className="grid size-8 place-items-center rounded-lg text-ink-2 hover:bg-hover lg:hidden">
+    <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-line bg-canvas/75 px-3 backdrop-blur-xl sm:px-4 lg:px-6">
+      <button onClick={onMenu} aria-label="Open menu" className="-ml-1 grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-hover lg:hidden">
         <Menu className="size-5" />
       </button>
-      <p className="truncate text-sm font-medium text-ink-2">
-        <span className="text-ink-3">Page Agent</span>
-        <span className="mx-2 text-line-strong">/</span>
+      <p className="min-w-0 truncate text-sm font-medium text-ink-2">
+        <span className="hidden text-ink-3 sm:inline">Page Agent</span>
+        <span className="mx-2 hidden text-line-strong sm:inline">/</span>
         <span className="text-ink">{current?.label ?? "Overview"}</span>
       </p>
 
       <div className="ml-auto flex items-center gap-2">
         <button onClick={onSearch}
-          className="hidden h-8 w-64 items-center gap-2 rounded-lg border border-line bg-panel px-2.5 text-sm text-ink-3 shadow-xs transition-colors hover:border-line-strong hover:text-ink-2 sm:flex">
+          className="hidden h-9 w-56 items-center gap-2 rounded-lg xl:w-64 border border-line bg-panel px-2.5 text-sm text-ink-3 shadow-xs transition-colors hover:border-line-strong hover:text-ink-2 sm:flex">
           <Search className="size-4" />
           <span className="flex-1 text-left">Search or jump to…</span>
           <Kbd>{modKey}</Kbd><Kbd>K</Kbd>
         </button>
-        <button onClick={onSearch} aria-label="Search" className="grid size-8 place-items-center rounded-lg text-ink-2 hover:bg-hover sm:hidden">
+        <button onClick={onSearch} aria-label="Search" className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-hover sm:hidden">
           <Search className="size-4" />
         </button>
         <span className="hidden items-center gap-1.5 rounded-full border border-line bg-panel px-2.5 py-1 text-xs text-ink-2 md:inline-flex"
@@ -221,12 +226,50 @@ function Topbar({ onMenu, onSearch }: { onMenu: () => void; onSearch: () => void
         <button
           onClick={() => setPref(resolved === "dark" ? "light" : "dark")}
           aria-label={resolved === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-          className="grid size-8 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+          className="grid size-10 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-hover hover:text-ink sm:size-9"
         >
           {resolved === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </button>
       </div>
     </header>
+  );
+}
+
+/** Primary sections for the mobile bottom bar; everything else lives in the drawer. */
+const BOTTOM_NAV = ["/", "/inbox", "/activity", "/studio"] as const;
+
+function BottomNav({ onMore }: { onMore: () => void }) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const attention = useQuery(attentionQuery);
+  const count = attention.data?.length ?? 0;
+  const items = BOTTOM_NAV.map((to) => NAV_ITEMS.find((n) => n.to === to)!);
+  const moreActive = !items.some((n) => n.to === pathname);
+  const itemCls = (active: boolean) =>
+    cn("relative flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium transition-colors",
+      active ? "text-accent" : "text-ink-3 active:bg-hover");
+  return (
+    <nav aria-label="Primary"
+      className="fixed inset-x-0 bottom-0 z-30 flex gap-1 border-t border-line bg-panel/90 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden">
+      {items.map(({ to, label, icon: Icon }) => {
+        const active = pathname === to;
+        return (
+          <Link key={to} to={to} search={{}} aria-current={active ? "page" : undefined} className={itemCls(active)}>
+            <span className="relative">
+              <Icon className="size-5" aria-hidden />
+              {to === "/inbox" && count > 0 && (
+                <span className="tabular absolute -right-2.5 -top-1.5 min-w-4 rounded-full bg-warning px-1 text-center text-[10px] font-semibold leading-4 text-white"
+                  aria-label={`${count} waiting for you`}>{count}</span>
+              )}
+            </span>
+            {label}
+          </Link>
+        );
+      })}
+      <button onClick={onMore} aria-label="More sections" aria-haspopup="dialog" className={itemCls(moreActive)}>
+        <Ellipsis className="size-5" aria-hidden />
+        More
+      </button>
+    </nav>
   );
 }
 

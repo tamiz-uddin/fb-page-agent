@@ -32,7 +32,7 @@ export function KnowledgeGaps({ onAdded }: { onAdded: (content: string) => void 
           : "Finds questions the agent could not answer, so you can add the answer here."}
         right={<Button size="sm" icon={<RefreshCw />} loading={refresh.isPending} onClick={() => refresh.mutate()}>Find gaps</Button>} />
       {data.isError && (
-        <div className="px-5 py-3.5">
+        <div className="px-4 py-2.5.5">
           <QueryError title="Couldn't load knowledge gaps" error={data.error}
             retrying={data.isFetching} onRetry={() => data.refetch()} />
         </div>
@@ -60,7 +60,7 @@ function GapRow({ gap, onAdded }: { gap: KnowledgeGap; onAdded: (content: string
     onError: (e: Error) => toast.error(e.message),
   });
   return (
-    <li className="space-y-2 px-5 py-3.5">
+    <li className="space-y-2 px-4 py-2.5.5">
       <p className="text-sm font-medium">
         {gap.question} <span className="ml-1 text-xs font-normal text-ink-3">asked {gap.count}×</span>
       </p>

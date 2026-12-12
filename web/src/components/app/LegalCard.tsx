@@ -28,13 +28,13 @@ export function LegalCard() {
   });
   if (q.isError && !q.data) {
     return (
-      <Card className="p-5">
+      <Card className="p-4">
         <QueryError title="Couldn't load public page details" error={q.error}
           retrying={q.isFetching} onRetry={() => q.refetch()} />
       </Card>
     );
   }
-  if (!f || !q.data) return <Card className="p-5"><Skeleton className="h-24" /></Card>;
+  if (!f || !q.data) return <Card className="p-4"><Skeleton className="h-24" /></Card>;
   const dirty = ["operator_name", "contact_email", "country"].some((k) => f[k as keyof LegalDetails] !== q.data[k as keyof LegalDetails]);
   const base = window.location.origin;
 
@@ -42,7 +42,7 @@ export function LegalCard() {
     <Card>
       <CardHeader title="Public pages for Meta" icon={<Scale />}
         subtitle="Meta needs a privacy policy and data deletion page before the app can go live. These are served by this tool." />
-      <div className="space-y-4 p-5">
+      <div className="space-y-4 p-4">
         {!q.data.ready && <Alert tone="warning">Add your name and a contact email: the pages show them to the public.</Alert>}
         <div className="grid gap-4 sm:grid-cols-3">
           <div className="space-y-1.5"><Label htmlFor="lg-name">Your name or business</Label>

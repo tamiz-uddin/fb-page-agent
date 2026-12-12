@@ -43,11 +43,11 @@ export function InboxPage() {
   const go = (next: InboxSearch) => navigate({ to: "/inbox", search: (prev) => ({ ...prev, ...next }) });
 
   return (
-    <div className="flex h-[calc(100dvh-3.5rem)] flex-col px-4 py-4 lg:px-8 lg:py-6">
-      <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+    <div className="page-wrap flex h-[calc(100dvh-3rem)] flex-col py-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:py-4">
+      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,21rem)_minmax(0,1fr)] lg:gap-4">
         {/* Thread list: hidden on small screens while a thread is open */}
         <Card className={cn("flex min-h-0 flex-col overflow-hidden", search.thread && "hidden lg:flex")}>
-          <div className="space-y-3 border-b border-line p-3">
+          <div className="space-y-2.5 border-b border-line p-3">
             <div className="flex items-center justify-between gap-2">
               <h1 className="text-base font-semibold tracking-tight">Inbox</h1>
               <Segmented label="Which conversations" value={show}
@@ -112,7 +112,7 @@ function ThreadRow({ t, active, onOpen }: { t: Thread; active: boolean; onOpen: 
   return (
     <li>
       <button onClick={onOpen} aria-current={active ? "true" : undefined}
-        className={cn("flex w-full items-start gap-3 border-b border-line px-4 py-3 text-left transition-colors hover:bg-hover",
+        className={cn("flex w-full items-start gap-3 border-b border-line px-3.5 py-2.5 text-left transition-colors hover:bg-hover",
           active && "bg-active")}>
         <Avatar name={name} src={t.contact_id ? avatarUrl(t.contact_id) : null} />
         <span className="min-w-0 flex-1">
@@ -169,7 +169,7 @@ function ThreadView({ id, onBack }: { id: string; onBack: () => void }) {
 
   if (thread.isError && !thread.data) {
     return (
-      <div className="p-6">
+      <div className="p-4">
         <QueryError title="Couldn't load this conversation" retrying={thread.isFetching}
           onRetry={() => thread.refetch()}
           error={thread.error instanceof ApiError && thread.error.status === 404
@@ -250,7 +250,7 @@ function ThreadView({ id, onBack }: { id: string; onBack: () => void }) {
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4" aria-label="Conversation">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3 sm:px-4" aria-label="Conversation">
         {events.map((e, i) => {
           const newDay = i === 0 || dayLabel(events[i - 1].created_at) !== dayLabel(e.created_at);
           return (
@@ -280,7 +280,7 @@ function ThreadView({ id, onBack }: { id: string; onBack: () => void }) {
               <span className="text-ink-3">{target.text}</span>
             </span>
             {targetId != null && (
-              <button className="ml-auto shrink-0 text-ink-3 hover:text-ink" aria-label="Reply to the latest message instead"
+              <button className="-my-1 ml-auto grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-hover hover:text-ink" aria-label="Reply to the latest message instead"
                 onClick={() => setTargetId(null)}><X className="size-3.5" /></button>
             )}
           </div>

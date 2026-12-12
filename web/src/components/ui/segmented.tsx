@@ -18,13 +18,13 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
       value={value}
       onValueChange={(v) => v && onChange(v as T)}
       aria-label={label}
-      className={cn("inline-flex gap-0.5 rounded-lg border border-line bg-panel-2 p-0.5 text-sm", className)}
+      className={cn("no-scrollbar inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-line bg-panel-2 p-0.5 text-sm", className)}
     >
       {options.map((o) => (
         <ToggleGroup.Item
           key={o.value}
           value={o.value}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-ink-3 transition-colors hover:text-ink disabled:pointer-events-none disabled:opacity-50 data-[state=on]:bg-panel data-[state=on]:text-ink data-[state=on]:shadow-card"
+          className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-ink-3 sm:min-h-8 sm:px-3 transition-colors hover:text-ink disabled:pointer-events-none disabled:opacity-50 data-[state=on]:bg-panel data-[state=on]:text-ink data-[state=on]:shadow-card"
         >
           {o.label}
           {o.count !== undefined && (

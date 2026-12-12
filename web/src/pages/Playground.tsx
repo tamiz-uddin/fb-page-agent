@@ -68,10 +68,10 @@ export function PlaygroundPage() {
   const last = [...entries].reverse().find((e) => e.decision)?.decision;
 
   return (
-    <div className="pb-12">
+    <div>
       <PageHeader title="Playground" subtitle="Chat with the agent as a customer or friend would. Nothing is posted to Facebook or saved." />
-      <div className="grid gap-6 px-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] lg:px-8">
-        <Card className="flex h-[calc(100dvh-12rem)] min-h-[28rem] flex-col overflow-hidden">
+      <div className="page-body grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]">
+        <Card className="flex h-[calc(100dvh-14rem)] min-h-[22rem] flex-col overflow-hidden lg:h-[calc(100dvh-11rem)] lg:min-h-[26rem]">
           <CardHeader title="Conversation" icon={<FlaskConical />}
             right={
               <div className="flex items-center gap-2">
@@ -85,7 +85,7 @@ export function PlaygroundPage() {
                   onClick={() => setEntries([])}>New chat</Button>
               </div>
             } />
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3">
             {!entries.length && (
               <Empty icon={<Sparkles />} title="Start a conversation"
                 hint={channel === "dm" ? "Write as the other person. Keep going to see how it follows the conversation." : "Each comment is answered on its own, as on a post."}
@@ -93,7 +93,7 @@ export function PlaygroundPage() {
                   <div className="flex max-w-lg flex-wrap justify-center gap-2">
                     {SAMPLES.map((s) => (
                       <button key={s} onClick={() => send(s)} disabled={run.isPending}
-                        className="rounded-full border border-line bg-panel-2/50 px-3 py-1 text-xs text-ink-2 transition-colors hover:border-line-strong hover:text-ink disabled:pointer-events-none disabled:opacity-50">
+                        className="inline-flex min-h-9 items-center rounded-full border border-line bg-panel-2/50 px-3 py-1 text-xs sm:min-h-8 text-ink-2 transition-colors hover:border-line-strong hover:text-ink disabled:pointer-events-none disabled:opacity-50">
                         {s}
                       </button>
                     ))}
@@ -142,9 +142,9 @@ export function PlaygroundPage() {
         <Card className="self-start">
           <CardHeader title="How it read the last message" icon={<Sparkles />} />
           {!last ? (
-            <p className="p-5 text-sm text-ink-3">Send a message to see the agent's reading: action, mood, topic and confidence.</p>
+            <p className="p-4 text-sm text-ink-3">Send a message to see the agent's reading: action, mood, topic and confidence.</p>
           ) : (
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-4 p-5 text-sm">
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-4 p-4 text-sm">
               <Fact label="Action">
                 <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset", ACTION[last.action].cls)}>{ACTION[last.action].label}</span>
               </Fact>

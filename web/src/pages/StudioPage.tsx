@@ -46,10 +46,10 @@ export function StudioPage() {
   const cannotPublish = health.data?.token.ok && health.data.token.can_publish === false;
 
   return (
-    <div className="pb-12">
+    <div>
       <PageHeader title="Studio" subtitle="Page posts written in your voice. Nothing is published until you approve it."
         right={<Button variant="primary" icon={<SquarePen />} onClick={() => { setSeed(null); setEditing("new"); }}>New post</Button>} />
-      <div className="space-y-6 px-4 lg:px-8">
+      <div className="page-body space-y-4">
         {health.isError && (
           <QueryError title="Couldn't check publishing permission" error={health.error}
             retrying={health.isFetching} onRetry={() => health.refetch()} />
@@ -97,7 +97,7 @@ function Writer({ onUse }: { onUse: (text: string, brief: string) => void }) {
     <Card>
       <CardHeader title="Write with the assistant" icon={<Sparkles />}
         subtitle="Say what the post is about; include any facts (prices, dates) it should mention. It writes in your voice." />
-      <div className="space-y-3 p-5">
+      <div className="space-y-3 p-4">
         <Textarea rows={3} maxLength={2000} value={brief} onChange={(e) => setBrief(e.target.value)}
           aria-label="What the post is about"
           placeholder="Eid collection is in: 20 new panjabi designs, 10% off until 25 December, home delivery all over Dhaka" />
@@ -162,7 +162,7 @@ function Editor({ post, seed, onClose }: { post: Post | null; seed: { text: stri
           : post?.status === "pending"
             ? "Waiting for approval on Telegram. Saving changes moves it back to drafts so the old text cannot be approved; send it for approval again afterwards."
             : undefined} />
-      <div className="grid gap-4 p-5 md:grid-cols-[minmax(0,1fr)_16rem]">
+      <div className="grid gap-4 p-4 md:grid-cols-[minmax(0,1fr)_16rem]">
         <div className="space-y-1.5">
           <Label htmlFor="post-text">Post</Label>
           <Textarea id="post-text" rows={8} maxLength={5000} value={text} onChange={(e) => setText(e.target.value)} />
@@ -179,7 +179,7 @@ function Editor({ post, seed, onClose }: { post: Post | null; seed: { text: stri
           </div>
         </div>
       </div>
-      <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">
+      <div className="flex flex-wrap justify-end gap-2 border-t border-line px-4 py-2.5">
         <Button disabled={save.isPending} onClick={onClose}>Cancel</Button>
         <Button disabled={!text.trim() || save.isPending || (!!post && !changed)}
           loading={save.isPending && save.variables === false} onClick={() => startSave(false)}>Save draft</Button>
@@ -219,7 +219,7 @@ function PostRow({ post, onEdit }: { post: Post; onEdit: () => void }) {
   const publishesNow = !post.scheduled_at || post.scheduled_at * 1000 < Date.now() + 30_000;
 
   return (
-    <li className="flex flex-col gap-3 px-5 py-4 md:flex-row md:items-start">
+    <li className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-start">
       <div className="min-w-0 flex-1">
         <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs text-ink-3">
           <span className={cn("rounded-full px-2 py-0.5 font-medium capitalize", STATUS_STYLE[post.status])}>{post.status}</span>

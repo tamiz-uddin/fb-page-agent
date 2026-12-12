@@ -77,13 +77,13 @@ export function AIProviderCard() {
 
   if (q.isError && !cfg) {
     return (
-      <Card className="p-5">
+      <Card className="p-4">
         <QueryError title="Couldn't load AI model settings" error={q.error}
           retrying={q.isFetching} onRetry={() => q.refetch()} />
       </Card>
     );
   }
-  if (!cfg || !d || !provider) return <Card className="p-5"><Skeleton className="h-32 w-full" /></Card>;
+  if (!cfg || !d || !provider) return <Card className="p-4"><Skeleton className="h-32 w-full" /></Card>;
 
   return (
     <Card>
@@ -93,7 +93,7 @@ export function AIProviderCard() {
           <Button size="sm" variant="ghost" icon={<RotateCcw />} loading={reset.isPending}
             disabled={save.isPending || forget.isPending} onClick={() => reset.mutate()}>Use .env</Button>
         )} />
-      <div className="space-y-4 p-5">
+      <div className="space-y-4 p-4">
         <Segmented<AIProviderId> label="Provider" value={d.provider} onChange={pickProvider} className="w-full"
           options={cfg.providers.map((p) => ({ value: p.id, label: SHORT[p.id] }))} />
 

@@ -41,12 +41,12 @@ export function AssistantCard() {
       <CardHeader title="Assistant" icon={<Brain />}
         subtitle="How much the agent may do on its own, what it remembers, and the daily summary." />
       {q.isError && !s ? (
-        <div className="p-5">
+        <div className="p-4">
           <QueryError title="Couldn't load assistant settings" error={q.error}
             retrying={q.isFetching} onRetry={() => q.refetch()} />
         </div>
-      ) : !s ? <div className="space-y-3 p-5"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-40 w-full" /></div> : (
-        <div className="grid gap-8 p-5 lg:grid-cols-2">
+      ) : !s ? <div className="space-y-3 p-4"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-40 w-full" /></div> : (
+        <div className="grid gap-8 p-4 lg:grid-cols-2">
           <div>
             <p className="text-sm font-medium">Trust per topic</p>
             <p className="mb-3 mt-0.5 text-xs text-ink-3">
@@ -64,7 +64,7 @@ export function AssistantCard() {
               ))}
             </ul>
           </div>
-          <div className="space-y-6">
+          <div className="space-y-4">
             <Row label="Remember people" hint="Keep a summary and facts about each person from direct messages.">
               <OnOff value={s.memory_enabled} label="Remember people" disabled={save.isPending} onChange={(v) => save.mutate({ memory_enabled: v })} />
             </Row>

@@ -91,7 +91,7 @@ export function KnowledgePage() {
   const lines = content?.split("\n").length ?? 0;
 
   return (
-    <div className="pb-12">
+    <div>
       <PageHeader
         title="Knowledge"
         subtitle="Facts the agent may use in replies: hours, prices, delivery, policies. It answers only from this."
@@ -105,7 +105,7 @@ export function KnowledgePage() {
           </div>
         }
       />
-      <div className="space-y-4 px-4 lg:px-8">
+      <div className="page-body space-y-4">
         {knowledge.isError && (
           <QueryError title="Couldn't load knowledge" error={knowledge.error}
             retrying={knowledge.isFetching} onRetry={() => knowledge.refetch()} />
@@ -132,16 +132,16 @@ export function KnowledgePage() {
           else toast.info("Added to knowledge. It will be kept when you save your edits.");
         }} />
         <Card className="overflow-hidden">
-          <div className="flex items-center gap-2 border-b border-line bg-panel-2/50 px-5 py-2.5 text-xs text-ink-3">
+          <div className="flex items-center gap-2 border-b border-line bg-panel-2/50 px-4 py-2 text-xs text-ink-3">
             <BookOpen className="size-3.5" />
             <span className="font-mono">knowledge.md</span>
             <span className="ml-auto tabular">{lines} lines · {content?.length ?? 0} characters</span>
             <span className="hidden items-center gap-1 sm:inline-flex"><Kbd>{modKey}</Kbd><Kbd>S</Kbd> save</span>
           </div>
           {content === null ? (knowledge.isError ? (
-            <p className="p-5 text-sm text-ink-3">Nothing loaded — use Retry above.</p>
+            <p className="p-4 text-sm text-ink-3">Nothing loaded — use Retry above.</p>
           ) : (
-            <div className="space-y-2 p-5"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-1/3" /></div>
+            <div className="space-y-2 p-4"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-1/3" /></div>
           )) : (
             <textarea
               value={content}
@@ -149,7 +149,7 @@ export function KnowledgePage() {
               spellCheck={false}
               aria-label="Knowledge base (Markdown)"
               placeholder={"## Opening hours\nSat–Thu 10am–8pm\n\n## Delivery\nDhaka 1–2 days, 60 Tk"}
-              className="block min-h-[60vh] w-full resize-y bg-transparent px-5 py-4 font-mono text-[13px] leading-6 text-ink outline-none placeholder:text-ink-3"
+              className="block min-h-[52dvh] w-full resize-y bg-transparent px-4 py-3 lg:min-h-[60vh] font-mono text-[13px] leading-6 text-ink outline-none placeholder:text-ink-3"
             />
           )}
         </Card>

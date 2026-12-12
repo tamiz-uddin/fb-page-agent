@@ -57,20 +57,20 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="pb-12">
+    <div>
       <PageHeader title="Settings" subtitle="How the agent behaves, which AI it uses, and its connections." />
-      <div className="flex flex-col gap-5 px-4 lg:flex-row lg:px-8">
+      <div className="page-body flex flex-col gap-4 lg:flex-row">
         <nav aria-label="Settings sections"
-          className="-mx-1 flex shrink-0 gap-1 overflow-x-auto px-1 lg:sticky lg:top-4 lg:mx-0 lg:w-44 lg:flex-col lg:self-start lg:px-0">
+          className="no-scrollbar -mx-1 flex shrink-0 gap-1 overflow-x-auto px-1 pb-1 lg:sticky lg:top-4 lg:mx-0 lg:w-44 lg:flex-col lg:self-start lg:px-0 lg:pb-0">
           {TABS.map((t) => (
             <button key={t.id} onClick={() => choose(t.id)} aria-current={tab === t.id ? "page" : undefined}
-              className={cn("flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm transition-colors",
+              className={cn("flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm transition-colors lg:min-h-9 lg:py-1.5",
                 tab === t.id ? "bg-active font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink")}>
               <t.icon className="size-4" />{t.label}
             </button>
           ))}
         </nav>
-        <div className="min-w-0 max-w-3xl flex-1 space-y-5">
+        <div className="min-w-0 max-w-3xl flex-1 space-y-4">
           {tab === "general" && <><GeneralTab /><LegalCard /></>}
           {tab === "ai" && <AIProviderCard />}
           {tab === "assistant" && <><ReplyTimingCard /><AssistantCard /></>}
@@ -99,13 +99,13 @@ function GeneralTab() {
       )}
       <div className="divide-y divide-line">
         <SettingRow title="Agent mode" hint={current?.body ?? "Takes effect on the next message."}>
-          <div role="radiogroup" aria-label="Agent mode" className="inline-flex gap-0.5 rounded-lg border border-line bg-panel-2 p-0.5">
+          <div role="radiogroup" aria-label="Agent mode" className="no-scrollbar inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-line bg-panel-2 p-0.5">
             {MODES.map((m) => {
               const active = mode === m.value;
               return (
                 <button key={m.value} role="radio" aria-checked={active} disabled={setMode.isPending || !mode}
                   onClick={() => !active && setMode.mutate(m.value)}
-                  className={cn("inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition-colors",
+                  className={cn("inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm transition-colors sm:min-h-8 sm:px-3",
                     active ? "bg-panel text-ink shadow-card" : "text-ink-3 hover:text-ink")}>
                   <m.icon className={cn("size-3.5", active && m.tone.split(" ")[0])} />{m.title}
                 </button>
@@ -134,12 +134,12 @@ function GeneralTab() {
 
 function SettingRow({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
       <div className="min-w-0">
         <p className="text-sm font-medium">{title}</p>
         {hint && <p className="mt-0.5 text-xs text-ink-3">{hint}</p>}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className="min-w-0 shrink-0">{children}</div>
     </div>
   );
 }
@@ -168,12 +168,12 @@ function HealthCard() {
         subtitle={health.data ? `Checked ${fullTime(health.data.checked_at)}` : "Checking…"}
         right={<Button size="sm" onClick={recheck} loading={checking} icon={<RefreshCw />}>Re-check</Button>} />
       {health.isError && !health.data ? (
-        <div className="p-5">
+        <div className="p-4">
           <QueryError title="Couldn't check the connection" error={health.error}
             retrying={health.isFetching} onRetry={() => health.refetch()} />
         </div>
       ) : !health.data ? (
-        <div className="space-y-3 p-5"><Skeleton className="h-5 w-1/2" /><Skeleton className="h-5 w-2/3" /></div>
+        <div className="space-y-3 p-4"><Skeleton className="h-5 w-1/2" /><Skeleton className="h-5 w-2/3" /></div>
       ) : (
         <HealthRows h={health.data} />
       )}
@@ -215,7 +215,7 @@ function HealthRows({ h }: { h: Health }) {
 function Row({ ok, warn, label, detail }: { ok: boolean; warn?: boolean; label: string; detail: ReactNode }) {
   const state = !ok ? "bad" : warn ? "warn" : "ok";
   return (
-    <div className="flex items-start gap-3 px-5 py-4">
+    <div className="flex items-start gap-3 px-4 py-3">
       {state === "bad"
         ? <XCircle className="mt-0.5 size-4 shrink-0 text-critical" aria-hidden />
         : <CheckCircle2 className={cn("mt-0.5 size-4 shrink-0", state === "warn" ? "text-warning" : "text-good")} aria-hidden />}

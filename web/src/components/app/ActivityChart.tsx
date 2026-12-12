@@ -114,7 +114,7 @@ export function ActivityChart({ data }: { data: Stats["hourly_24h"] }) {
             >
               <p className="mb-1 font-medium text-ink">{hourLabel(data[hover].hour_start)} – {hourLabel(data[hover].hour_start + 3600)}</p>
               {SERIES.map((s) => (
-                <p key={s.key} className="flex items-center justify-between gap-6 text-ink-2">
+                <p key={s.key} className="flex items-center justify-between gap-4 text-ink-2">
                   <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[2px]" style={{ background: s.color }} />{s.label}</span>
                   <span className="text-ink">{data[hover][s.key]}</span>
                 </p>

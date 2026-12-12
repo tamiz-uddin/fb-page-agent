@@ -76,7 +76,7 @@ export function VoicePage() {
   const dirty = profile !== null && v && profile !== v.profile;
 
   return (
-    <div className="pb-12">
+    <div>
       <PageHeader
         title="Training"
         subtitle="Teach the agent how to talk to people: what it handles, its personality, your rules and your voice."
@@ -86,7 +86,7 @@ export function VoicePage() {
             options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
         )}
       />
-      <div className="space-y-6 px-4 lg:px-8">
+      <div className="page-body space-y-4">
         {voice.isError && (
           <QueryError title="Couldn't load your voice profile" error={voice.error}
             retrying={voice.isFetching} onRetry={() => voice.refetch()} />
@@ -101,7 +101,7 @@ export function VoicePage() {
         )}
         <TrainingCard />
         <h2 className="pt-2 text-sm font-semibold tracking-tight">Your voice</h2>
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-3 gap-3">
           <Stat label="Examples to learn from (live + imported)" value={v?.examples ?? (voice.isError ? "—" : undefined)} />
           <Stat label="Drafts you rewrote" value={v?.edits ?? (voice.isError ? "—" : undefined)} />
           <Stat label="Profile last learned" value={v ? (v.learned_at ? timeAgo(v.learned_at) : "Never") : voice.isError ? "—" : undefined} />
@@ -118,7 +118,7 @@ export function VoicePage() {
                   onClick={() => profile !== null && save.mutate({ profile })} loading={save.isPending}>Save</Button>
               </div>
             } />
-          <div className="p-5">
+          <div className="p-4">
             {profile === null ? (voice.isError
               ? <p className="text-sm text-ink-3">Nothing loaded — use Retry above.</p>
               : <Skeleton className="h-32 w-full" />) : (
@@ -135,7 +135,7 @@ export function VoicePage() {
             subtitle="pretraining.md — built-in playbooks for personal mode: tone per relationship (friend, girlfriend, bhai/bon, elders, colleagues), language/script matching (Bangla, Banglish, English), light flirting with hard limits, and how to keep conversations flowing. Sent with every message; your voice profile and examples decide the exact wording. Edit it to match how YOU actually talk."
             right={<Button size="sm" variant="primary" icon={<Save />} disabled={!packDirty}
               onClick={() => pack !== null && savePack.mutate(pack)} loading={savePack.isPending}>Save</Button>} />
-          <div className="p-5">
+          <div className="p-4">
             {pack === null ? (pretraining.isError
               ? <p className="text-sm text-ink-3">Nothing loaded — use Retry above.</p>
               : <Skeleton className="h-40 w-full" />) : (
@@ -151,7 +151,7 @@ export function VoicePage() {
             subtitle="Paste an old conversation so the agent learns your style from day one, not just from new replies. One message per line: 'them:' for the other person, 'me:' for you. Put 'draft:' before a 'me:' line to record an assistant draft you rewrote. Or paste a JSON list of {incoming, reply}."
             right={<Button size="sm" icon={<Upload />} disabled={!importText.trim()} loading={importExamples.isPending}
               onClick={() => importExamples.mutate(importText)}>Import</Button>} />
-          <div className="p-5">
+          <div className="p-4">
             <Textarea value={importText} onChange={(e) => setImportText(e.target.value)} rows={8}
               aria-label="Paste a past chat"
               placeholder={"them: assalamualaikum\nme: wa alaikumussalam! kemon acho?\nthem: valo, tui?\nme: ei asi, tumi kemon?"}
@@ -162,16 +162,16 @@ export function VoicePage() {
         <Card>
           <CardHeader title="Examples the agent learns from"
             subtitle="Replies you sent yourself, plus imported past chats. When you changed the agent's draft, its version is shown crossed out." />
-          {examples.isLoading ? <div className="p-5"><Skeleton className="h-20 w-full" /></div>
+          {examples.isLoading ? <div className="p-4"><Skeleton className="h-20 w-full" /></div>
             : !examples.data?.length ? (examples.isError ? (
-              <p className="px-5 py-4 text-sm text-ink-3">Nothing loaded — use Retry above.</p>
+              <p className="px-4 py-3 text-sm text-ink-3">Nothing loaded — use Retry above.</p>
             ) : (
               <Empty icon={<AudioLines />} title="No examples yet"
                 hint="Import a past chat above, or reply to a few messages yourself from the Inbox or Telegram. Each one becomes an example." />
             )) : (
               <ul className="divide-y divide-line">
                 {examples.data.map((e) => (
-                  <li key={`${e.source}:${e.id}`} className="grid gap-2 px-5 py-3.5 text-sm md:grid-cols-[1fr_1fr_auto]">
+                  <li key={`${e.source}:${e.id}`} className="grid gap-2 px-4 py-2.5.5 text-sm md:grid-cols-[1fr_1fr_auto]">
                     <p className="text-ink-2"><span className="text-xs text-ink-3">They wrote · </span>{e.text}</p>
                     <div>
                       {e.draft && <p className="text-ink-3 line-through decoration-ink-3/60">{e.draft}</p>}
@@ -183,7 +183,7 @@ export function VoicePage() {
                       </span>
                       {e.source === "import" && (
                         <button aria-label="Delete example" title="Delete example" disabled={removeExample.isPending}
-                          className="rounded p-1 text-ink-3 hover:bg-hover hover:text-critical disabled:pointer-events-none disabled:opacity-50"
+                          className="grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-hover hover:text-critical disabled:pointer-events-none disabled:opacity-50"
                           onClick={() => removeExample.mutate(e.id)}><Trash2 className="size-4" /></button>
                       )}
                     </div>
@@ -204,9 +204,9 @@ export function VoicePage() {
 
 function Stat({ label, value }: { label: string; value: number | string | undefined }) {
   return (
-    <Card className="px-5 py-4">
+    <Card className="px-4 py-3">
       <p className="text-xs text-ink-3">{label}</p>
-      {value === undefined ? <Skeleton className="mt-2 h-7 w-16" /> : <p className="tabular mt-1 text-2xl font-semibold">{value}</p>}
+      {value === undefined ? <Skeleton className="mt-2 h-7 w-16" /> : <p className="tabular mt-1 text-xl font-semibold">{value}</p>}
     </Card>
   );
 }
