@@ -330,6 +330,10 @@ export interface MediaConfig {
   has_transcribe_key: boolean;
   source: "dashboard" | ".env";
   chat_provider: AIProviderId;
+  chat_model: string;
+  mistral_available: boolean;
+  using_mistral_key: boolean;
+  vision_known: boolean;
 }
 
 export interface MediaDraft {
@@ -491,6 +495,7 @@ export const api = {
   media: () => request<MediaConfig>("GET", "/media"),
   saveMedia: (body: MediaDraft) => request<MediaConfig>("PUT", "/media", body),
   forgetMediaKey: () => request<MediaConfig>("DELETE", "/media/key"),
+  useMistralMedia: () => request<MediaConfig>("POST", "/media/preset/mistral"),
   testMedia: (kind: "vision" | "transcription") =>
     request<{ ok: boolean; ms?: number; error?: string; description?: string }>("POST", `/media/test/${kind}`),
   knowledge: () => request<{ content: string; updated_at: number | null }>("GET", "/knowledge"),

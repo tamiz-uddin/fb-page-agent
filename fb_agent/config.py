@@ -94,8 +94,9 @@ class Settings:
         self.public_url = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
 
         # Media understanding (Phase 1, off by default; dashboard Settings > AI
-        # overrides these). Voice transcription needs its own OpenAI-compatible
-        # endpoint + key because Anthropic has no audio API.
+        # overrides these). Voice transcription uses an OpenAI-compatible
+        # endpoint (Mistral Voxtral included; the dashboard preset reuses the
+        # saved Mistral key, Anthropic has no audio API).
         self.media_voice_enabled = os.environ.get("MEDIA_VOICE_ENABLED", "false").lower() == "true"
         self.media_image_enabled = os.environ.get("MEDIA_IMAGE_ENABLED", "false").lower() == "true"
         self.transcribe_base_url = os.environ.get("TRANSCRIBE_BASE_URL", "").strip()

@@ -122,6 +122,16 @@ def _invalidate() -> None:
     _clients.clear()
 
 
+def saved_key(provider: str, base_url: str) -> str:
+    """The saved key for a provider, only if it was entered for this host.
+
+    Server-side reuse (e.g. Mistral transcription with the chat key); the
+    value must never be returned to the browser."""
+    if provider not in PROVIDERS:
+        return ""
+    return _stored_key(provider, base_url)
+
+
 def has_key(provider: str, base_url: str | None = None) -> bool:
     if provider not in PROVIDERS:
         return False
@@ -212,6 +222,10 @@ _STATUS_HINTS = {
     404: "Model or address not found.",
     429: "Rate limited or out of quota.",
 }
+
+
+def explain_error(exc: Exception) -> str:
+    return _explain(exc)
 
 
 def _explain(exc: Exception) -> str:

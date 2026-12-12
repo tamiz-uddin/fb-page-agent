@@ -689,6 +689,15 @@ def media_forget_key(_: str = User) -> dict:
     return media.forget_key()
 
 
+@router.post("/media/preset/mistral")
+def media_mistral_preset(_: str = User) -> dict:
+    """One click: Voxtral transcription (saved Mistral key) + Mistral vision."""
+    try:
+        return media.use_mistral_preset()
+    except ai_provider.ConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 @router.post("/media/test/{kind}")
 async def media_test(kind: Literal["vision", "transcription"], _: str = User) -> dict:
     fn = media.test_vision if kind == "vision" else media.test_transcription
