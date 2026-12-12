@@ -73,6 +73,26 @@ def may_send(decision: Decision, mode: str, ev: dict) -> tuple[bool, str | None]
     return send, note
 
 
+EDIT_MIN_SAMPLES = 5
+EDIT_RATE = 0.5
+
+
+def learn_from_edits() -> list[str]:
+    """Topics the owner keeps rewriting become 'review' automatically. Returns the changed topics."""
+    edits, agent = db.topic_edit_stats()
+    trust = dict(settings()["trust"])
+    changed = []
+    for topic, n in agent.items():
+        if n >= EDIT_MIN_SAMPLES and edits.get(topic, 0) / n >= EDIT_RATE and trust.get(topic) != "review":
+            trust[topic] = "review"
+            changed.append(topic)
+    if changed:
+        db.set_setting("trust", json.dumps(trust))
+        bus.publish("settings", {"trust": {t: "review" for t in changed}, "by": "learned from your edits"})
+        log.info("Learned from edits: these topics now always ask you first: %s", ", ".join(changed))
+    return changed
+
+
 def check_breaker(current_mode: str) -> bool:
     """After a failed send: too many failures recently switch auto mode to review. Returns True if tripped."""
     if current_mode != "auto" or db.errors_since(time.time() - BREAKER_WINDOW) < BREAKER_ERRORS:

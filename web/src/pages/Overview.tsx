@@ -1,20 +1,22 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, Bot, Clock, Inbox, MessagesSquare, Radio, TriangleAlert } from "lucide-react";
+import { ArrowRight, Bot, Clock, Eye, HandHeart, Inbox, MessagesSquare, Radio, RefreshCw, Sparkles, TriangleAlert, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { ActivityChart } from "@/components/app/ActivityChart";
 import { EventList, EventListSkeleton, PageHeader } from "@/components/app/EventList";
 import { Sparkline } from "@/components/app/Sparkline";
-import { STATUS } from "@/components/app/status";
+import { senderName, STATUS, StatusBadge } from "@/components/app/status";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Empty, Skeleton } from "@/components/ui/misc";
-import type { Status } from "@/lib/api";
+import { api, type ProactiveSuggestion, type Status } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { formatMs } from "@/lib/format";
+import { formatMs, timeAgo } from "@/lib/format";
 import { useLive } from "@/lib/live";
-import { healthQuery, statsQuery } from "@/lib/queries";
+import { healthQuery, keys, statsQuery } from "@/lib/queries";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useOpenEvent } from "@/router";
 
 function greeting() {
   const h = new Date().getHours();
@@ -26,6 +28,30 @@ export function Overview() {
   const { events } = useLive();
   const { data: stats } = useQuery(statsQuery);
   const { data: health } = useQuery(healthQuery);
+  const { data: followups } = useQuery({ queryKey: keys.followups, queryFn: api.followups, refetchInterval: 60_000 });
+  const { data: proactive } = useQuery({ queryKey: keys.proactive, queryFn: api.proactive, refetchInterval: 300_000 });
+  const { data: shadow } = useQuery({ queryKey: keys.shadow, queryFn: api.shadow, refetchInterval: 60_000 });
+  const openEvent = useOpenEvent();
+  const qc = useQueryClient();
+  const accept = useMutation({
+    mutationFn: (s: ProactiveSuggestion) => api.acceptProactive(s.contact_id, s.draft),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.proactive });
+      qc.invalidateQueries({ queryKey: ["events"] });
+      toast.success("Draft created in the Inbox — you approve and send it");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const dismiss = useMutation({
+    mutationFn: (contactId: number) => api.dismissProactive(contactId),
+    onSuccess: (p) => qc.setQueryData(keys.proactive, p),
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const refreshProactive = useMutation({
+    mutationFn: () => api.refreshProactive(),
+    onSuccess: (p) => qc.setQueryData(keys.proactive, p),
+    onError: (e: Error) => toast.error(e.message),
+  });
 
   const rate = stats?.auto_handled_rate_24h;
   const problems = health
@@ -56,6 +82,79 @@ export function Overview() {
             </span>
             <span className="inline-flex items-center gap-1 text-xs text-ink-2 group-hover:text-ink">Open settings<ArrowRight className="size-3.5" /></span>
           </Link>
+        )}
+
+        {followups && followups.length > 0 && (
+          <Card>
+            <CardHeader icon={<HandHeart className="text-warning" />} title="You promised to get back"
+              subtitle="The agent sent a holding reply — these people are still waiting for your real answer."
+              right={<Button asChild variant="ghost" size="sm"><Link to="/inbox">Open inbox</Link></Button>} />
+            <ul className="divide-y divide-line">
+              {followups.slice(0, 8).map((e) => (
+                <li key={e.id}>
+                  <button onClick={() => openEvent(e.id)} className="flex w-full items-center gap-3 px-5 py-2.5 text-left text-sm hover:bg-hover">
+                    <span className="min-w-0 flex-1 truncate">{e.contact?.name ?? senderName(e)}: {e.text}</span>
+                    <span className="hidden max-w-72 truncate text-xs text-ink-3 sm:block">↳ {e.reply}</span>
+                    <StatusBadge status={e.status} />
+                    <span className="shrink-0 text-xs text-ink-3">{timeAgo(e.updated_at)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+
+        {proactive && proactive.suggestions.length > 0 && (
+          <Card>
+            <CardHeader icon={<Sparkles className="text-accent" />} title="Worth a message?"
+              subtitle={`Ideas from what the agent remembers${proactive.generated_at ? ` · generated ${timeAgo(proactive.generated_at)}` : ""}. Accepting creates a draft in the Inbox — you send it.`}
+              right={<Button size="sm" variant="ghost" icon={<RefreshCw />} loading={refreshProactive.isPending}
+                onClick={() => refreshProactive.mutate()}>Refresh</Button>} />
+            <ul className="divide-y divide-line">
+              {proactive.suggestions.map((s) => (
+                <li key={s.contact_id} className="flex items-start gap-3 px-5 py-2.5 text-sm">
+                  <span className="min-w-0 flex-1">
+                    <span className="font-medium">{s.name ?? `Person #${s.contact_id}`}</span>
+                    <span className="text-ink-3"> · {s.occasion}</span>
+                    <span className="mt-0.5 block whitespace-pre-wrap text-xs text-ink-2">{s.draft}</span>
+                  </span>
+                  <Button size="sm" variant="primary" loading={accept.isPending}
+                    onClick={() => accept.mutate(s)}>Create draft</Button>
+                  <button aria-label="Dismiss" onClick={() => dismiss.mutate(s.contact_id)}
+                    className="rounded p-1 text-ink-3 hover:bg-hover hover:text-critical">
+                    <X className="size-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+
+        {shadow && (shadow.proposed.length > 0 || shadow.corrected.length > 0) && (
+          <Card>
+            <CardHeader icon={<Eye className="text-ink-2" />} title="Shadow mode"
+              subtitle="What the agent would say in dry run (proposed), and where you sent something different (corrected)." />
+            <ul className="divide-y divide-line">
+              {shadow.proposed.slice(0, 5).map((e) => (
+                <li key={`p${e.id}`}>
+                  <button onClick={() => openEvent(e.id)} className="flex w-full items-center gap-3 px-5 py-2.5 text-left text-sm hover:bg-hover">
+                    <span className="min-w-0 flex-1 truncate">{e.text} <span className="text-ink-3">→ {e.reply}</span></span>
+                    <StatusBadge status={e.status} />
+                  </button>
+                </li>
+              ))}
+              {shadow.corrected.slice(0, 5).map((e) => (
+                <li key={`c${e.id}`}>
+                  <button onClick={() => openEvent(e.id)} className="flex w-full items-center gap-3 px-5 py-2.5 text-left text-sm hover:bg-hover">
+                    <span className="min-w-0 flex-1 truncate">
+                      <span className="text-ink-3 line-through">{e.draft}</span> <span>→ {e.reply}</span>
+                    </span>
+                    <StatusBadge status={e.status} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Card>
         )}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

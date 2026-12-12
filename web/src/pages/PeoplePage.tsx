@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, RefreshCw, Save, Search, Trash2, Users, X } from "lucide-react";
+import { Download, Pause, Play, RefreshCw, Save, Search, Trash2, Users, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
@@ -155,6 +155,17 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
     },
     onError: (e: Error) => toast.error(e.message),
   });
+  const pause = useMutation({
+    mutationFn: (hours: number) => api.pausePerson(id, hours),
+    onSuccess: () => { invalidate(); toast.success("Agent paused for this person — their messages become drafts for you"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const resume = useMutation({
+    mutationFn: () => api.resumePerson(id),
+    onSuccess: () => { invalidate(); toast.success("Agent resumed for this person"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const paused = !!c && c.paused_until !== null && c.paused_until * 1000 > Date.now();
 
   async function exportData() {
     try {
@@ -189,15 +200,28 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
                   {RELATIONSHIP_LABEL[c.relationship] ?? c.relationship}
                 </span>
               )}
+              {paused && (
+                <span className="rounded-full bg-warning/15 px-2 py-0.5 text-[11px] text-warning">
+                  agent paused until {new Date(c.paused_until! * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                </span>
+              )}
               <span>{c.message_count} message{c.message_count === 1 ? "" : "s"}</span>
               <span>· first {shortDate(c.first_seen)}</span>
               <span>· last {timeAgo(c.last_seen)}</span>
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button size="sm" icon={<RefreshCw />} loading={refresh.isPending} onClick={() => refresh.mutate()}>
               Refresh from Facebook
             </Button>
+            {paused ? (
+              <Button size="sm" icon={<Play />} loading={resume.isPending} onClick={() => resume.mutate()}>Resume agent</Button>
+            ) : (
+              <>
+                <Button size="sm" icon={<Pause />} loading={pause.isPending} onClick={() => pause.mutate(8)}>Pause 8h</Button>
+                <Button size="sm" icon={<Pause />} loading={pause.isPending} onClick={() => pause.mutate(24)}>Pause 24h</Button>
+              </>
+            )}
             <Button size="sm" icon={<Download />} onClick={exportData}>Export</Button>
             <Button size="sm" variant="danger" icon={<Trash2 />} onClick={() => setConfirm(true)}>Forget</Button>
           </div>

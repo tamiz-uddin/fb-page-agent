@@ -5,6 +5,8 @@ carries out the few actions the agent may take. The pipeline in app.py only
 talks to connectors, so adding a platform means adding one module here and
 registering it below.
 """
+from config import settings
+
 from .base import Connector, Incoming, UnsupportedAction
 from .facebook import FacebookConnector
 
@@ -27,5 +29,10 @@ def all_connectors() -> list[Connector]:
 
 
 register(FacebookConnector())
+
+if settings.instagram_user_id:  # optional second platform
+    from .instagram import InstagramConnector
+
+    register(InstagramConnector())
 
 __all__ = ["Connector", "Incoming", "UnsupportedAction", "register", "get", "all_connectors"]

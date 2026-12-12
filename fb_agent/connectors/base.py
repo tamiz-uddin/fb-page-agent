@@ -19,6 +19,7 @@ class Incoming:
     text: str
     sender_name: str | None = None
     post_id: str | None = None
+    thread_id: str | None = None  # group thread id, when the DM is in a group
 
 
 class Connector(Protocol):

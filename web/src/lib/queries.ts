@@ -5,6 +5,9 @@ import { api, type Channel, type Mode, type Platform } from "./api";
 export const keys = {
   me: ["me"] as const,
   stats: ["stats"] as const,
+  followups: ["followups"] as const,
+  proactive: ["proactive"] as const,
+  shadow: ["shadow"] as const,
   settings: ["settings"] as const,
   ai: ["ai"] as const,
   timing: ["timing"] as const,

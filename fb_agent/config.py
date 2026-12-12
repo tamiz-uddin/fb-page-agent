@@ -25,6 +25,8 @@ class Settings:
         self.page_access_token = _required("FB_PAGE_ACCESS_TOKEN")
         self.page_id = _required("FB_PAGE_ID")
         self.graph_version = os.environ.get("FB_GRAPH_VERSION", "v26.0")
+        # Instagram (optional): the IG user id of the connected professional account. Empty = disabled.
+        self.instagram_user_id = os.environ.get("IG_USER_ID", "").strip()
 
         # DRY_RUN=true: decide and log, but never post anything to Facebook.
         self.dry_run = os.environ.get("DRY_RUN", "true").lower() != "false"

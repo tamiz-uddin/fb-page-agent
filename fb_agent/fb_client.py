@@ -196,6 +196,18 @@ def publish_post(message: str, link: str | None = None) -> str:
     return _post(f"{settings.page_id}/feed", data)["id"]
 
 
+def ig_send_message(ig_user_id: str, recipient_id: str, text: str) -> dict:
+    """Instagram DM via the Graph API (needs the Instagram Messaging product on the app)."""
+    return _post(
+        f"{ig_user_id}/messages",
+        {"recipient": json.dumps({"id": recipient_id}), "message": json.dumps({"text": text[:2000]})},
+    )
+
+
+def ig_reply_comment(comment_id: str, text: str) -> dict:
+    return _post(f"{comment_id}/replies", {"message": text})
+
+
 def user_profile(psid: str) -> dict:
     """Public profile of someone who messaged the Page: name and a short-lived picture URL.
 

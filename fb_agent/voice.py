@@ -31,18 +31,25 @@ def enabled() -> bool:
     return db.get_setting("voice_enabled", "true") == "true"
 
 
-def examples(limit: int = 1000) -> list[dict]:
+def examples(limit: int = 1000, relationship: str | None = None) -> list[dict]:
     """Every example of the owner's voice: imported past chats plus replies they sent live.
 
     Normalized to one shape: text (what the other person wrote), reply, draft,
     channel, platform, id, created_at, source ("import" | "live").
+    With `relationship`, prefer live replies to people in the same relationship
+    (imported examples have no sender, so they always stay — they are generic style).
     """
     live = [{**e, "source": "live"} for e in db.human_replies(limit)]
     imported = [{"id": e["id"], "created_at": e["created_at"], "channel": e["channel"], "platform": e["platform"],
                  "text": e["incoming"], "reply": e["reply"], "draft": e["draft"], "handled_by": None,
                  "source": "import"} for e in db.list_voice_examples(limit)]
-    merged = sorted(live + imported, key=lambda e: e["created_at"], reverse=True)
-    return merged[:limit]
+    merged = sorted(live + imported, key=lambda e: e["created_at"], reverse=True)[:limit]
+    if relationship:
+        rels = {c["sender_id"]: c.get("relationship") for c in db.list_contacts(limit=1000) if c.get("relationship")}
+        matched = [e for e in merged if e["source"] == "import" or rels.get(e.get("sender_id")) == relationship]
+        if len(matched) >= 3:
+            return matched
+    return merged
 
 
 def status() -> dict:
@@ -96,7 +103,7 @@ def _clip(text: str | None, n: int = 400) -> str:
     return text if len(text) <= n else text[:n] + "…"
 
 
-def context_for(text: str, channel: str) -> str:
+def context_for(text: str, channel: str, relationship: str | None = None) -> str:
     """Prompt sections with the owner's style profile and similar past replies."""
     if not enabled():
         return ""
@@ -104,7 +111,7 @@ def context_for(text: str, channel: str) -> str:
     profile = db.get_setting("voice_profile", "").strip()
     if profile:
         parts.append(f"\n\n<owner_voice>\n{profile}\n</owner_voice>")
-    pool_all = examples(500)
+    pool_all = examples(500, relationship)
     pool = [e for e in pool_all if e["channel"] == channel] or pool_all
     matched = similar(text, pool)
     if matched:

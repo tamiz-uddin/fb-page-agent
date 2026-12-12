@@ -50,6 +50,7 @@ events = sa.Table(
     sa.Column("sender_id", sa.String(64)),
     sa.Column("sender_name", sa.String(255)),
     sa.Column("post_id", sa.String(128)),
+    sa.Column("thread_id", sa.String(128)),     # group thread id, when the DM is in a group
     sa.Column("text", sa.Text),
     sa.Column("action", sa.String(20)),                           # reply | hide | escalate | ignore
     sa.Column("reply", sa.Text),
@@ -92,6 +93,7 @@ contacts = sa.Table(
     sa.Column("notes", sa.Text, nullable=False, server_default=""),     # written by the owner
     sa.Column("summary", sa.Text, nullable=False, server_default=""),   # written by the assistant
     sa.Column("relationship", sa.String(20), nullable=False, server_default=""),  # partner | family | friend | colleague | other | ""
+    sa.Column("paused_until", sa.Float),                # while set and in the future, the owner handles this person
     sa.Column("updated_at", sa.Double, nullable=False),
     sa.Column("profile_checked_at", sa.Double),                          # last public-profile lookup
     sa.UniqueConstraint("platform", "sender_id", name="uq_contacts_sender"),
@@ -526,6 +528,28 @@ def update_plan_step(step_id: int, **fields) -> dict | None:
         return _row(conn.execute(sa.select(plan_steps).where(plan_steps.c.id == step_id)).first())
 
 
+def edited_events(limit: int = 100) -> list[dict]:
+    """Events where the owner sent something different from the agent's draft (draft = the proposal)."""
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(
+            sa.select(events).where(events.c.draft.is_not(None)).order_by(events.c.id.desc()).limit(limit))]
+
+
+def topic_edit_stats() -> tuple[dict, dict]:
+    """(owner edits per topic, agent replies per topic) — to learn which topics the owner keeps rewriting."""
+    with _tx() as conn:
+        rows = conn.execute(sa.select(events.c.topic, events.c.draft, events.c.handled_by)
+                            .where(events.c.topic.is_not(None), events.c.action == "reply")).all()
+    edits: dict[str, int] = {}
+    agent: dict[str, int] = {}
+    for topic, draft, handled_by in rows:
+        if handled_by == "agent":
+            agent[topic] = agent.get(topic, 0) + 1
+        elif handled_by and draft:
+            edits[topic] = edits.get(topic, 0) + 1
+    return edits, agent
+
+
 def agent_replies_since(platform: str, sender_id: str, since: float) -> int:
     with _tx() as conn:
         return conn.execute(
@@ -615,7 +639,7 @@ def list_contacts(q: str | None = None, tag: str | None = None, limit: int = 100
         return [dict(r._mapping) for r in conn.execute(stmt)]
 
 
-CONTACT_EDITABLE = {"name", "tags", "notes", "summary", "relationship", "profile_checked_at"}
+CONTACT_EDITABLE = {"name", "tags", "notes", "summary", "relationship", "paused_until", "profile_checked_at"}
 
 RELATIONSHIPS = ("partner", "family", "friend", "colleague", "other")
 

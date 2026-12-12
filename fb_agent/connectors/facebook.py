@@ -5,6 +5,27 @@ from fb_client import hide_comment, reply_to_comment, send_message, sender_actio
 from .base import Incoming, UnsupportedAction
 
 
+def _placeholder(message: dict) -> str | None:
+    """Non-text content as a text placeholder, so the agent reacts instead of silently dropping it."""
+    if message.get("sticker_id"):
+        return "[sticker]"
+    kinds = []
+    for att in message.get("attachments") or []:
+        t = att.get("type")
+        title = (att.get("title") or "").strip()
+        if t == "image":
+            kinds.append("[image]")
+        elif t in ("audio", "voice"):
+            kinds.append("[voice message]")
+        elif t == "video":
+            kinds.append("[video]")
+        elif t == "file":
+            kinds.append(f"[file: {title}]" if title else "[file]")
+        else:
+            kinds.append(f"[{t or 'attachment'}]")
+    return " ".join(kinds) if kinds else None
+
+
 class FacebookConnector:
     platform = "facebook"
     label = "Facebook"
@@ -31,12 +52,19 @@ class FacebookConnector:
         message = event.get("message")
         if not message or message.get("is_echo"):
             return None  # delivery/read receipts, or our own outgoing messages
-        text = message.get("text")
         sender_id = event.get("sender", {}).get("id")
         mid = message.get("mid")
-        if not text or not sender_id or not mid:
+        if not sender_id or not mid:
             return None
-        return Incoming(platform="facebook", channel="dm", external_id=mid, sender_id=sender_id, text=text)
+        text = message.get("text")
+        if not text:
+            text = _placeholder(message)
+            if not text:
+                return None
+        recipient = event.get("recipient", {}).get("id")
+        thread_id = recipient if recipient and recipient != settings.page_id else None  # group thread
+        return Incoming(platform="facebook", channel="dm", external_id=mid, sender_id=sender_id,
+                        text=text, thread_id=thread_id)
 
     @staticmethod
     def _comment(value: dict) -> Incoming | None:
@@ -56,7 +84,7 @@ class FacebookConnector:
 
     def reply(self, item: dict, text: str) -> None:
         if item["channel"] == "dm":
-            send_message(item["sender_id"], text)
+            send_message(item.get("thread_id") or item["sender_id"], text)  # group replies go to the thread
         else:
             reply_to_comment(item["external_id"], text)
 

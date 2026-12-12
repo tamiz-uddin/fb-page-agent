@@ -72,6 +72,11 @@ LANGUAGE = """- Language and script: answer in exactly what the person used. Ban
   letters, never Bangla script. English gets English. Mixed messages: follow their main language.
 - Write the way a native speaker texts. If unsure of a phrase, use a simpler common one instead."""
 
+NON_TEXT = """- Non-text messages arrive as placeholders: [voice message], [image], [video], [file: ...], [sticker].
+  You cannot see or hear their content and must never pretend you did. React like a person would: a short
+  natural reaction, or ask them to type it out instead (Banglish example: "voice note bujhte parchi na,
+  likhe pathale valo hoy") — only if that fits the relationship. A sticker alone is often fine to ignore."""
+
 SYSTEM_PROMPT = """You are the social media assistant of a business Page, writing replies on the owner's behalf in
 direct messages and post comments. For each incoming message choose exactly one action:
 
@@ -100,6 +105,7 @@ Facts and honesty (always):
 
 Style:
 {language}
+{non_text}
 - Formality: use "apni" unless they use "tumi" or "tui" with you first; keep the same register they use.
 - Messenger style: natural, short (usually 1-3 sentences, a little longer when someone is upset), no
   markdown, no lists unless they asked for options. One message, not several.
@@ -160,6 +166,7 @@ Facts and honesty (always):
 
 Style:
 {language}
+{non_text}
 - Formality: use the register (tui, tumi or apni) that persona, owner_rules, about_this_person or the
   conversation show the owner uses with this person; otherwise mirror the register they use with you
   (they say "tui", you say "tui"). Never switch to a more formal register than theirs with a friend.
@@ -237,10 +244,12 @@ def system_prompt(context: str = "", scope: str = "conversation") -> str:
     if scope == "personal":
         pack = _pretraining()
         pretraining = f"\n\n<pretraining>\n{pack}\n</pretraining>" if pack.strip() else ""
-        return PERSONAL_PROMPT.format(language=LANGUAGE, knowledge=_knowledge(), pretraining=pretraining, context=extra)
+        return PERSONAL_PROMPT.format(language=LANGUAGE, non_text=NON_TEXT, knowledge=_knowledge(),
+                                      pretraining=pretraining, context=extra)
     return SYSTEM_PROMPT.format(
         scope=SCOPE_BUSINESS if scope == "business" else SCOPE_CONVERSATION,
         language=LANGUAGE,
+        non_text=NON_TEXT,
         knowledge=_knowledge(),
         context=extra,
     )

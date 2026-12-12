@@ -66,6 +66,24 @@ export interface Plan {
   steps: PlanStep[];
 }
 
+export interface ProactiveSuggestion {
+  contact_id: number;
+  occasion: string;
+  draft: string;
+  name: string | null;
+  relationship: string;
+}
+
+export interface Proactive {
+  suggestions: ProactiveSuggestion[];
+  generated_at: number | null;
+}
+
+export interface Shadow {
+  proposed: AgentEvent[];
+  corrected: AgentEvent[];
+}
+
 export interface Turn {
   role: "customer" | "page";
   text: string;
@@ -85,6 +103,7 @@ export interface Contact {
   notes: string;
   summary: string;
   relationship: Relationship;
+  paused_until: number | null;
   updated_at: number;
 }
 
@@ -393,6 +412,13 @@ export const api = {
   saveTiming: (body: Partial<ReplyTiming>) => request<ReplyTiming>("PUT", "/timing", body),
 
   stats: () => request<Stats>("GET", "/stats"),
+  followups: () => request<(AgentEvent & { contact: Contact | null })[]>("GET", "/followups"),
+  shadow: () => request<Shadow>("GET", "/shadow"),
+  proactive: () => request<Proactive>("GET", "/proactive"),
+  refreshProactive: () => request<Proactive>("GET", "/proactive?refresh=true"),
+  acceptProactive: (contactId: number, text: string) =>
+    request<{ event: AgentEvent }>("POST", "/proactive/accept", { contact_id: contactId, text }),
+  dismissProactive: (contactId: number) => request<Proactive>("POST", "/proactive/dismiss", { contact_id: contactId }),
   settings: () => request<AppSettings>("GET", "/settings"),
   setMode: (mode: Mode) => request<AppSettings>("PUT", "/settings", { mode }),
   ai: () => request<AIConfig>("GET", "/ai"),
@@ -443,6 +469,8 @@ export const api = {
   updatePerson: (id: number, body: { name?: string; tags?: string[]; notes?: string; summary?: string; relationship?: string }) =>
     request<Contact>("PATCH", `/people/${id}`, body),
   refreshPerson: (id: number) => request<Contact>("POST", `/people/${id}/refresh`),
+  pausePerson: (id: number, hours: number) => request<Contact>("POST", `/people/${id}/pause`, { hours }),
+  resumePerson: (id: number) => request<Contact>("POST", `/people/${id}/resume`),
   forgetPerson: (id: number) => request<{ ok: boolean }>("DELETE", `/people/${id}`),
   forgetFact: (id: number, factId: number) => request<{ ok: boolean }>("DELETE", `/people/${id}/facts/${factId}`),
   exportPerson: (id: number) => request<unknown>("GET", `/people/${id}/export`),

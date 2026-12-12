@@ -21,6 +21,7 @@ import db
 import fb_client
 import importer
 import planner
+import proactive
 import autonomy
 import insights
 import legal
@@ -248,6 +249,61 @@ def resolve(event_id: int, user: str = User) -> dict:
 @router.get("/stats")
 def stats(_: str = User) -> dict:
     return db.stats()
+
+
+@router.get("/followups")
+def get_followups(_: str = User) -> list[dict]:
+    """Holding replies the agent sent where you still have to act ("I'll confirm and get back")."""
+    out = []
+    for e in db.list_events([db.FOLLOW_UP], limit=100):
+        contact = db.find_contact(e["platform"], e["sender_id"]) if e.get("sender_id") else None
+        out.append({**e, "contact": contact})
+    return out
+
+
+@router.get("/proactive")
+def get_proactive(refresh: bool = False, _: str = User) -> dict:
+    """Message ideas from memory (birthdays, promises, silence) — cached, drafts only."""
+    from agent import LLMError
+
+    try:
+        return proactive.suggest(refresh=refresh)
+    except LLMError as exc:
+        raise _llm_failure(exc)
+
+
+class ProactiveBody(BaseModel):
+    contact_id: int
+
+
+@router.post("/proactive/dismiss")
+def dismiss_proactive(body: ProactiveBody, _: str = User) -> dict:
+    return proactive.dismiss(body.contact_id)
+
+
+class ProactiveAcceptBody(BaseModel):
+    contact_id: int
+    text: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/proactive/accept")
+def accept_proactive(body: ProactiveAcceptBody, user: str = User) -> dict:
+    """Create the suggested message as a draft in the Inbox; the owner approves and sends it."""
+    try:
+        ev = proactive.accept(body.contact_id, body.text, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    if not ev:
+        raise HTTPException(status_code=500, detail="Could not create the draft")
+    return {"event": ev}
+
+
+@router.get("/shadow")
+def get_shadow(_: str = User) -> dict:
+    """Dry-run proposals and corrections: what the agent would say vs what you actually sent."""
+    proposed = db.list_events([db.DRY_RUN], limit=50)
+    corrected = db.edited_events(100)
+    return {"proposed": proposed, "corrected": corrected}
 
 
 @router.get("/stream")
@@ -807,6 +863,23 @@ def update_person(contact_id: int, body: PersonBody, _: str = User) -> dict:
     if "tags" in fields:
         fields["tags"] = ",".join(sorted({t.strip().lower().replace(",", " ")[:30] for t in fields["tags"] if t.strip()}))
     return db.update_contact(contact_id, **fields)
+
+
+class PauseBody(BaseModel):
+    hours: float = Field(gt=0, le=24 * 31)
+
+
+@router.post("/people/{contact_id}/pause")
+def pause_person(contact_id: int, body: PauseBody, _: str = User) -> dict:
+    """The owner handles this person manually for a while: their messages become drafts, not agent replies."""
+    _contact_or_404(contact_id)
+    return db.update_contact(contact_id, paused_until=time.time() + body.hours * 3600)
+
+
+@router.post("/people/{contact_id}/resume")
+def resume_person(contact_id: int, _: str = User) -> dict:
+    _contact_or_404(contact_id)
+    return db.update_contact(contact_id, paused_until=None)
 
 
 @router.post("/people/{contact_id}/refresh")

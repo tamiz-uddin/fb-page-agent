@@ -82,6 +82,28 @@ you?" always come to you. Three things make it sound like you:
 A business Page instead? Keep scope "conversation"/"business" and copy
 `knowledge.business.example.md` over `knowledge.md`.
 
+## Advanced features
+
+- **Per-person pause**: People page > Pause 8h/24h — that person's messages become
+  your drafts until you resume (stored as `contacts.paused_until`).
+- **Learns from your edits**: topics you keep rewriting automatically switch to
+  "always ask you" (`autonomy.learn_from_edits`, runs after each of your replies).
+- **Follow-up tracker**: `GET /api/followups` + an Overview card — holding replies
+  where you still owe someone an answer.
+- **Proactive suggestions**: `GET /api/proactive` scans remembered facts (birthdays,
+  promises, long silence) and drafts messages; accepting one creates a draft in
+  the Inbox — nothing is ever sent automatically.
+- **Shadow mode**: `GET /api/shadow` + Overview card — dry-run proposals vs what you
+  actually sent (the proposal is kept on the event as `draft`).
+- **Per-relationship voice**: voice examples are matched to the sender's marked
+  relationship (partner/family/friend/...) so tone fits the person.
+- **Non-text messages**: voice notes, images, stickers become `[voice message]` etc.
+  placeholders and get a natural reaction instead of silence.
+- **Group threads**: replies in Messenger groups go to the thread (`events.thread_id`).
+- **Instagram** (optional): set `IG_USER_ID` to enable the Instagram connector
+  (DMs + comment replies; hiding is not supported by the API).
+- **Plans**: see Dashboard > Plans.
+
 ## Dashboard
 
 A real-time web dashboard is served at `/` by the same server:

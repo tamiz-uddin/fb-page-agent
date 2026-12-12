@@ -254,6 +254,7 @@ def handle_incoming(item: Incoming) -> None:
         sender_id=item.sender_id,
         sender_name=item.sender_name,
         post_id=item.post_id,
+        thread_id=item.thread_id,
         text=item.text,
         status=db.THINKING,
     )
@@ -312,6 +313,7 @@ def act(ev: dict, action: str, text: str, by: str) -> dict:
     if action == "reply":
         memory.schedule_update(updated)
         jobs.submit(voice.maybe_relearn)
+        jobs.submit(autonomy.learn_from_edits)
     return updated
 
 
@@ -346,6 +348,18 @@ def _process(ev: dict) -> None:
         for merged in db.merge_waiting(ev["platform"], ev["sender_id"], ev["id"]):
             _signals.pop(merged["id"], None)
             bus.publish("event", merged)
+    if ev["channel"] == "dm" and ev.get("sender_id"):
+        contact = db.find_contact(ev["platform"], ev["sender_id"])
+        if contact and contact.get("paused_until") and contact["paused_until"] > time.time():
+            import datetime
+
+            until = datetime.datetime.fromtimestamp(contact["paused_until"]).strftime("%d %b %H:%M")
+            updated = db.update_event(ev["id"], status=db.DRAFT, handled_by="agent",
+                                      reason=f"You paused the agent for this person until {until}. Reply yourself from the Inbox.")
+            bus.publish("event", updated)
+            telegram_bot.notify(updated)
+            log.info("Agent paused for sender %s (event %s)", ev["sender_id"], ev["id"])
+            return
     if ev["channel"] == "dm" and _DELETE_REQUEST.search(ev.get("text") or ""):
         updated = db.update_event(ev["id"], status=db.ESCALATED, action="escalate", handled_by="agent",
                                   reason="Data deletion request: forget this person on the People page, then confirm.")
@@ -422,8 +436,10 @@ def _last_reply_at(ev: dict) -> float | None:
 def assistant_context(ev: dict) -> str:
     """Owner's voice and memory of the person, for the decision prompt. Never fails the reply."""
     parts = []
+    contact = db.find_contact(ev["platform"], ev.get("sender_id")) if ev.get("sender_id") else None
+    relationship = contact.get("relationship") if contact else None
     for build in (training.context,
-                  lambda: voice.context_for(ev["text"] or "", ev["channel"]),
+                  lambda: voice.context_for(ev["text"] or "", ev["channel"], relationship),
                   lambda: memory.context_for(ev["platform"], ev.get("sender_id"), ev["channel"]),
                   lambda: training.history_for(ev)):
         try:
