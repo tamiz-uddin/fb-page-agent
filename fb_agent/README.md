@@ -91,6 +91,8 @@ A real-time web dashboard is served at `/` by the same server:
 - **Activity**: searchable history of every message and comment.
 - **Knowledge**: edit `knowledge.md` in the browser.
 - **Playground**: try a message without posting anything.
+- **Plans**: state a goal; the LLM drafts ordered steps (reply/hide/resolve open items, draft a
+  post) and you run, edit or skip each step yourself — nothing executes unattended.
 - **Settings**: switch between *Auto-reply*, *Review first* and *Dry run*, and check token and webhook health.
 
 New events appear live through a Server-Sent Events stream at `/api/stream`.

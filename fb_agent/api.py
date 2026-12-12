@@ -4,6 +4,7 @@ The session cookie is SameSite=Strict and state-changing routes take JSON
 bodies only, which together block cross-site request forgery.
 """
 import asyncio
+import json
 import time
 from pathlib import Path
 from typing import Literal
@@ -19,6 +20,7 @@ import bus
 import db
 import fb_client
 import importer
+import planner
 import autonomy
 import insights
 import legal
@@ -662,6 +664,112 @@ class TrainingBody(BaseModel):
 @router.put("/training")
 def put_training(body: TrainingBody, _: str = User) -> dict:
     return training.save(body.model_dump(exclude_none=True))
+
+
+@router.get("/plans")
+def get_plans(_: str = User) -> list[dict]:
+    return [p for p in (planner.plan_with_steps(pl["id"]) for pl in db.list_plans()) if p]
+
+
+class PlanBody(BaseModel):
+    goal: str = Field(min_length=3, max_length=2000)
+
+
+@router.post("/plans")
+def create_plan(body: PlanBody, user: str = User) -> dict:
+    """The LLM drafts the steps for the goal; the owner runs each one manually."""
+    from agent import LLMError
+
+    try:
+        return planner.create(body.goal, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except LLMError as exc:
+        raise _llm_failure(exc)
+
+
+class StepRunBody(BaseModel):
+    text: str | None = Field(default=None, max_length=2000)  # edited reply/post text; null keeps the step's draft
+
+
+def _plan_step_or_404(plan_id: int, step_id: int) -> tuple[dict, dict]:
+    plan = db.get_plan(plan_id)
+    step = db.get_plan_step(step_id)
+    if not plan or not step or step["plan_id"] != plan_id:
+        raise HTTPException(status_code=404, detail="Step not found")
+    return plan, step
+
+
+@router.post("/plans/{plan_id}/steps/{step_id}/run")
+async def run_plan_step(plan_id: int, step_id: int, body: StepRunBody | None = None, user: str = User) -> dict:
+    from app import AlreadySent, act, graph_error_text
+
+    plan, step = _plan_step_or_404(plan_id, step_id)
+    if step["status"] in ("done", "running"):
+        raise HTTPException(status_code=409, detail="This step already ran")
+    if plan["status"] == "cancelled":
+        raise HTTPException(status_code=409, detail="This plan is cancelled")
+    text = (body.text.strip() if body and body.text else step["text"] or "")
+    db.update_plan_step(step_id, status="running")
+    try:
+        if step["kind"] == "post":
+            post = db.create_post(brief=plan["goal"][:200], text=text, status=db.POST_DRAFT, created_by=user)
+            result = json.dumps({"post_id": post["id"]})
+        else:
+            ev = db.get_event(step["event_id"]) if step["event_id"] else None
+            if not ev:
+                raise HTTPException(status_code=400, detail="The event this step targets no longer exists")
+            if step["kind"] == "resolve":
+                updated = db.update_event(ev["id"], status=db.RESOLVED, handled_by=user)
+                bus.publish("event", updated)
+                result = json.dumps({"event_id": ev["id"]})
+            else:
+                if step["kind"] == "hide" and ev["channel"] != "comment":
+                    raise HTTPException(status_code=400, detail="Only comments can be hidden")
+                if step["kind"] == "reply" and not text:
+                    raise HTTPException(status_code=400, detail="Write the reply text first, or edit the step's draft")
+                updated = await run_in_threadpool(act, ev, step["kind"], text, user)
+                result = json.dumps({"event_id": updated["id"], "status": updated["status"]})
+    except HTTPException:
+        db.update_plan_step(step_id, status="failed", error="invalid step")
+        raise
+    except AlreadySent as exc:
+        db.update_plan_step(step_id, status="failed", error=str(exc))
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except Exception as exc:
+        db.update_plan_step(step_id, status="failed", error=graph_error_text(exc))
+        raise HTTPException(status_code=502, detail=f"Facebook rejected it: {graph_error_text(exc)}") from None
+    db.update_plan_step(step_id, status="done", result=result)
+    plan = planner.refresh_plan_status(plan_id)
+    bus.publish("plan", plan)
+    return {"plan": plan, "step": db.get_plan_step(step_id)}
+
+
+@router.post("/plans/{plan_id}/steps/{step_id}/skip")
+def skip_plan_step(plan_id: int, step_id: int, _: str = User) -> dict:
+    _, step = _plan_step_or_404(plan_id, step_id)
+    if step["status"] in ("done", "running"):
+        raise HTTPException(status_code=409, detail="This step already ran")
+    db.update_plan_step(step_id, status="skipped")
+    plan = planner.refresh_plan_status(plan_id)
+    bus.publish("plan", plan)
+    return {"plan": plan, "step": db.get_plan_step(step_id)}
+
+
+@router.post("/plans/{plan_id}/cancel")
+def cancel_plan(plan_id: int, _: str = User) -> dict:
+    if not db.get_plan(plan_id):
+        raise HTTPException(status_code=404, detail="Plan not found")
+    plan = db.update_plan(plan_id, status="cancelled")
+    bus.publish("plan", plan)
+    return {"plan": plan}
+
+
+@router.delete("/plans/{plan_id}")
+def remove_plan(plan_id: int, _: str = User) -> dict:
+    if not db.delete_plan(plan_id):
+        raise HTTPException(status_code=404, detail="Plan not found")
+    return {"ok": True}
 
 
 @router.get("/people")

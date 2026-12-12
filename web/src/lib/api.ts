@@ -37,6 +37,35 @@ export interface Training {
   rules: string[];
 }
 
+export type PlanStatus = "active" | "done" | "cancelled";
+export type StepKind = "reply" | "hide" | "resolve" | "post";
+export type StepStatus = "pending" | "running" | "done" | "skipped" | "failed";
+
+export interface PlanStep {
+  id: number;
+  plan_id: number;
+  idx: number;
+  kind: StepKind;
+  event_id: number | null;
+  text: string | null;
+  reason: string | null;
+  status: StepStatus;
+  error: string | null;
+  result: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface Plan {
+  id: number;
+  created_at: number;
+  updated_at: number;
+  goal: string;
+  status: PlanStatus;
+  created_by: string | null;
+  steps: PlanStep[];
+}
+
 export interface Turn {
   role: "customer" | "page";
   text: string;
@@ -384,6 +413,15 @@ export const api = {
     }),
   training: () => request<Training>("GET", "/training"),
   saveTraining: (body: Partial<Training>) => request<Training>("PUT", "/training", body),
+
+  plans: () => request<Plan[]>("GET", "/plans"),
+  createPlan: (goal: string) => request<Plan>("POST", "/plans", { goal }),
+  runPlanStep: (planId: number, stepId: number, text?: string) =>
+    request<{ plan: Plan; step: PlanStep }>("POST", `/plans/${planId}/steps/${stepId}/run`, text ? { text } : {}),
+  skipPlanStep: (planId: number, stepId: number) =>
+    request<{ plan: Plan; step: PlanStep }>("POST", `/plans/${planId}/steps/${stepId}/skip`),
+  cancelPlan: (planId: number) => request<{ plan: Plan }>("POST", `/plans/${planId}/cancel`),
+  deletePlan: (planId: number) => request<{ ok: boolean }>("DELETE", `/plans/${planId}`),
 
   voice: () => request<VoiceStatus>("GET", "/voice"),
   saveVoice: (body: { enabled?: boolean; profile?: string }) => request<VoiceStatus>("PUT", "/voice", body),

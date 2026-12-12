@@ -57,6 +57,7 @@ const routes = [
   createRoute({ getParentRoute: () => rootRoute, path: "/insights", component: lazyRouteComponent(() => import("@/pages/InsightsPage"), "InsightsPage") }),
   createRoute({ getParentRoute: () => rootRoute, path: "/training", component: lazyRouteComponent(() => import("@/pages/VoicePage"), "VoicePage") }),
   createRoute({ getParentRoute: () => rootRoute, path: "/knowledge", component: lazyRouteComponent(() => import("@/pages/Knowledge"), "KnowledgePage") }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/plans", component: lazyRouteComponent(() => import("@/pages/PlansPage"), "PlansPage") }),
   createRoute({ getParentRoute: () => rootRoute, path: "/playground", component: lazyRouteComponent(() => import("@/pages/Playground"), "PlaygroundPage") }),
   createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: lazyRouteComponent(() => import("@/pages/SettingsPage"), "SettingsPage") }),
 ] as const;
@@ -75,7 +76,7 @@ declare module "@tanstack/react-router" {
 
 export type AppPath =
   | "/" | "/inbox" | "/activity" | "/people" | "/page" | "/studio" | "/insights"
-  | "/training" | "/knowledge" | "/playground" | "/settings";
+  | "/training" | "/knowledge" | "/plans" | "/playground" | "/settings";
 
 /** Open (or with undefined, close) a conversation without leaving the page. */
 export function useOpenEvent() {

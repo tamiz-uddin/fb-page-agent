@@ -150,6 +150,38 @@ voice_examples = sa.Table(
     sqlite_autoincrement=True,
 )
 
+plans = sa.Table(
+    "plans",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("created_at", sa.Double, nullable=False),
+    sa.Column("updated_at", sa.Double, nullable=False),
+    sa.Column("goal", sa.Text, nullable=False),
+    sa.Column("status", sa.String(20), nullable=False),  # active | done | cancelled
+    sa.Column("created_by", sa.String(100)),
+    sa.Index("idx_plans_created", "created_at"),
+    sqlite_autoincrement=True,
+)
+
+plan_steps = sa.Table(
+    "plan_steps",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("plan_id", sa.Integer, sa.ForeignKey("plans.id", ondelete="CASCADE"), nullable=False),
+    sa.Column("idx", sa.Integer, nullable=False),
+    sa.Column("kind", sa.String(20), nullable=False),    # reply | hide | resolve | post
+    sa.Column("event_id", sa.Integer),
+    sa.Column("text", sa.Text),
+    sa.Column("reason", sa.Text),
+    sa.Column("status", sa.String(20), nullable=False),  # pending | running | done | skipped | failed
+    sa.Column("error", sa.Text),
+    sa.Column("result", sa.Text),
+    sa.Column("created_at", sa.Double, nullable=False),
+    sa.Column("updated_at", sa.Double, nullable=False),
+    sa.Index("idx_plan_steps_plan", "plan_id"),
+    sqlite_autoincrement=True,
+)
+
 COLUMNS = tuple(c.name for c in events.columns)
 
 _engine: Engine | None = None
@@ -437,6 +469,63 @@ def delete_voice_example(example_id: int) -> bool:
         return conn.execute(sa.delete(voice_examples).where(voice_examples.c.id == example_id)).rowcount > 0
 
 
+def create_plan(goal: str, created_by: str | None = None, now: float | None = None) -> dict:
+    now = now or time.time()
+    with _tx() as conn:
+        pid = conn.execute(sa.insert(plans).values(created_at=now, updated_at=now, goal=goal,
+                                                   status="active", created_by=created_by).returning(plans.c.id)).scalar_one()
+        return _row(conn.execute(sa.select(plans).where(plans.c.id == pid)).first())
+
+
+def get_plan(plan_id: int) -> dict | None:
+    with _tx() as conn:
+        return _row(conn.execute(sa.select(plans).where(plans.c.id == plan_id)).first())
+
+
+def list_plans(limit: int = 50) -> list[dict]:
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(sa.select(plans).order_by(plans.c.id.desc()).limit(limit))]
+
+
+def update_plan(plan_id: int, **fields) -> dict | None:
+    with _tx() as conn:
+        conn.execute(sa.update(plans).where(plans.c.id == plan_id).values(updated_at=time.time(), **fields))
+        return _row(conn.execute(sa.select(plans).where(plans.c.id == plan_id)).first())
+
+
+def delete_plan(plan_id: int) -> bool:
+    with _tx() as conn:
+        conn.execute(sa.delete(plan_steps).where(plan_steps.c.plan_id == plan_id))
+        return conn.execute(sa.delete(plans).where(plans.c.id == plan_id)).rowcount > 0
+
+
+def add_plan_step(plan_id: int, idx: int, kind: str, event_id: int | None = None, text: str = "",
+                  reason: str = "", now: float | None = None) -> dict:
+    now = now or time.time()
+    with _tx() as conn:
+        sid = conn.execute(sa.insert(plan_steps).values(
+            plan_id=plan_id, idx=idx, kind=kind, event_id=event_id, text=text, reason=reason,
+            status="pending", created_at=now, updated_at=now).returning(plan_steps.c.id)).scalar_one()
+        return _row(conn.execute(sa.select(plan_steps).where(plan_steps.c.id == sid)).first())
+
+
+def get_plan_step(step_id: int) -> dict | None:
+    with _tx() as conn:
+        return _row(conn.execute(sa.select(plan_steps).where(plan_steps.c.id == step_id)).first())
+
+
+def list_plan_steps(plan_id: int) -> list[dict]:
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(
+            sa.select(plan_steps).where(plan_steps.c.plan_id == plan_id).order_by(plan_steps.c.idx, plan_steps.c.id))]
+
+
+def update_plan_step(step_id: int, **fields) -> dict | None:
+    with _tx() as conn:
+        conn.execute(sa.update(plan_steps).where(plan_steps.c.id == step_id).values(updated_at=time.time(), **fields))
+        return _row(conn.execute(sa.select(plan_steps).where(plan_steps.c.id == step_id)).first())
+
+
 def agent_replies_since(platform: str, sender_id: str, since: float) -> int:
     with _tx() as conn:
         return conn.execute(
@@ -702,6 +791,8 @@ def clear_all() -> None:
         conn.execute(sa.delete(facts))
         conn.execute(sa.delete(contacts))
         conn.execute(sa.delete(posts))
+        conn.execute(sa.delete(plan_steps))
+        conn.execute(sa.delete(plans))
         conn.execute(sa.delete(voice_examples))
         conn.execute(sa.delete(events))
         conn.execute(sa.delete(settings_table))
