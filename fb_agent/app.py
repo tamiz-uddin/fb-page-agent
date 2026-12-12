@@ -27,6 +27,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import autonomy
 import bus
+import critic
 import db
 import insights
 import legal
@@ -554,17 +555,41 @@ def _process(ev: dict, attachments=()) -> None:
                              media_text=understanding.media_text,
                              media_status=understanding.media_status) or ev
     context = assistant_context(ev)
+    scope = training.scope()
     decision = decide(channel=ev["channel"], text=media.prompt_text(ev["text"], understanding),
-                      platform=ev["platform"], context=context, scope=training.scope(),
+                      platform=ev["platform"], context=context, scope=scope,
                       image=understanding.image,
                       media_understood=bool(understanding.media_text))
-    latency_ms = int((time.monotonic() - started) * 1000)
     mode = current_mode()
+    send, note = autonomy.may_send(decision, mode, ev)
+    # Recheck the pause immediately before acting: the owner may have paused
+    # this person while the LLM was deciding. The proposal is kept as a draft.
+    paused = _paused_contact(ev) if decision.action in ("reply", "hide") else None
 
+    # Self-check critic (Phase 3, off by default): only a reply that would
+    # auto-send is checked, so escalations and owner-reviewed drafts are
+    # never delayed. A revision replaces the reply (original kept in
+    # `draft`); an escalate verdict feeds back into may_send and forces
+    # owner review with the draft attached, whatever the trust rule says.
+    critic_result = None
+    if send and decision.action == "reply" and not paused:
+        critic_result = critic.review_event(ev, decision, scope)
+        if critic_result is not None:
+            if critic_result.verdict == "revised":
+                decision = decision.model_copy(update={"reply": critic_result.reply})
+            elif critic_result.verdict == "escalate":
+                send, note = autonomy.may_send(decision, mode, ev, critic_verdict="escalate")
+                note = None  # the critic note below says why, with flag codes
+            paused = _paused_contact(ev)  # the critic may have taken a while
+
+    latency_ms = int((time.monotonic() - started) * 1000)
+    reason = decision.reason
+    if critic_result is not None and critic_result.note:
+        reason = f"{reason} {critic_result.note}".strip()
     fields = {
         "action": decision.action,
         "reply": decision.reply,
-        "reason": decision.reason,
+        "reason": reason,
         "topic": decision.topic,
         "confidence": decision.confidence,
         "emotion": decision.emotion,
@@ -572,23 +597,24 @@ def _process(ev: dict, attachments=()) -> None:
         "handled_by": "agent",
         "error": None,
     }
-    send, note = autonomy.may_send(decision, mode, ev)
-    # Recheck the pause immediately before acting: the owner may have paused
-    # this person while the LLM was deciding. The proposal is kept as a draft.
-    paused = _paused_contact(ev) if decision.action in ("reply", "hide") else None
+    if critic_result is not None:
+        fields["critic_verdict"] = critic_result.verdict
+        fields["critic_flags"] = json.dumps(critic_result.flag_codes)
+        if critic_result.verdict == "revised":
+            fields["draft"] = critic_result.original
     if decision.action == "ignore":
         fields["status"] = db.IGNORED
     elif decision.action == "escalate":
         fields["status"] = db.ESCALATED
     elif paused:
         fields["status"] = db.DRAFT
-        fields["reason"] = f"{decision.reason} Held: {_paused_reason(paused)}".strip()
+        fields["reason"] = f"{reason} Held: {_paused_reason(paused)}".strip()
     elif mode == "dry_run":
         fields["status"] = db.DRY_RUN
     elif not send:
         fields["status"] = db.DRAFT
         if note:
-            fields["reason"] = f"{decision.reason} {note}".strip()
+            fields["reason"] = f"{reason} {note}".strip()
     elif decision.action == "reply" and timing.settings()["enabled"]:
         when = timing.plan(ev["text"], decision.reply, decision.emotion, _last_reply_at(ev))
         fields.update(status=db.WAITING, send_at=when["send_at"], follow_up=decision.follow_up)
@@ -608,7 +634,7 @@ def _process(ev: dict, attachments=()) -> None:
         # One last pause check after claiming, before perform().
         if paused := _paused_contact(ev):
             updated = db.update_event(ev["id"], status=db.DRAFT, send_at=None,
-                                      reason=f"{decision.reason} Held: {_paused_reason(paused)}".strip())
+                                      reason=f"{reason} Held: {_paused_reason(paused)}".strip())
             _finish_process(updated, decision, mode, latency_ms)
             return
         try:
@@ -619,7 +645,7 @@ def _process(ev: dict, attachments=()) -> None:
             # e.g. hiding an Instagram comment: escalate, never an error, and
             # never counted by the circuit breaker.
             fields.update(status=db.ESCALATED, action="escalate", error=None,
-                          reason=f"{decision.reason} {exc}".strip())
+                          reason=f"{reason} {exc}".strip())
         except Exception as exc:
             fields["status"] = db.ERROR
             fields["error"] = graph_error_text(exc)

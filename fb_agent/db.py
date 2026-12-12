@@ -68,6 +68,11 @@ events = sa.Table(
     sa.Column("media_kind", sa.String(20)),  # audio | image | audio+image | video | file | sticker | other
     sa.Column("media_text", sa.Text),        # transcript / image description (media bytes are never stored)
     sa.Column("media_status", sa.String(10), nullable=False, server_default="none"),  # none|ok|failed|skipped
+    # Self-check critic (migration 0015): verdict + flag codes only, never
+    # message content. Null = critic did not run (off/out of scope/not
+    # auto-send). A revised reply keeps the original draft in `draft`.
+    sa.Column("critic_verdict", sa.String(20)),  # ok | revised | escalate
+    sa.Column("critic_flags", sa.Text),          # JSON list of flag codes
     sa.Index("idx_events_created", "created_at"),
     sa.Index("idx_events_status", "status"),
     sa.Index("idx_events_sender", "sender_id"),
@@ -419,6 +424,17 @@ def _hour_bucket(since: float):
     return sa.cast(hours, sa.Integer)
 
 
+def _critic_stats(rows) -> dict:
+    """Critic catch rate: checked = verdict recorded, caught = revised or
+    held for the owner. Rate is None until the critic has checked anything."""
+    by_verdict = {r.critic_verdict: r.n for r in rows}
+    checked = sum(by_verdict.values())
+    caught = by_verdict.get("revised", 0) + by_verdict.get("escalate", 0)
+    return {"checked": checked, "revised": by_verdict.get("revised", 0),
+            "escalated": by_verdict.get("escalate", 0),
+            "catch_rate": round(caught / checked, 3) if checked else None}
+
+
 def stats(now: float | None = None) -> dict:
     now = now or time.time()
     day_ago, week_ago = now - 86400, now - 7 * 86400
@@ -446,6 +462,10 @@ def stats(now: float | None = None) -> dict:
         attention = conn.execute(
             sa.select(sa.func.count()).where(events.c.status.in_(NEEDS_ATTENTION))
         ).scalar_one()
+        critic_rows = conn.execute(
+            sa.select(events.c.critic_verdict, count)
+            .where(recent, events.c.critic_verdict.is_not(None))
+            .group_by(events.c.critic_verdict)).all()
         hourly_rows = conn.execute(
             sa.select(bucket, events.c.channel, count).where(recent).group_by(bucket, events.c.channel)
         ).all()
@@ -466,6 +486,7 @@ def stats(now: float | None = None) -> dict:
         "avg_latency_ms_24h": int(avg_lat) if avg_lat is not None else None,
         "max_latency_ms_24h": max_lat,
         "hourly_24h": hourly,
+        "critic_24h": _critic_stats(critic_rows),
     }
 
 
@@ -596,10 +617,30 @@ def update_plan_step_if(step_id: int, statuses: tuple[str, ...], **fields) -> di
 
 
 def edited_events(limit: int = 100) -> list[dict]:
-    """Events where the owner sent something different from the agent's draft (draft = the proposal)."""
+    """Events where the owner sent something different from the agent's draft (draft = the proposal).
+
+    Critic revisions also keep the original in `draft`, but the agent sent
+    those itself (handled_by='agent'): they are not owner edits and must
+    not pollute shadow pairs or learn-from-edits. Once the owner rewrites
+    a critic-held/revised draft, handled_by is the owner and it counts.
+    """
     with _tx() as conn:
         return [dict(r._mapping) for r in conn.execute(
-            sa.select(events).where(events.c.draft.is_not(None)).order_by(events.c.id.desc()).limit(limit))]
+            sa.select(events).where(events.c.draft.is_not(None),
+                                    sa.or_(events.c.handled_by.is_(None),
+                                           events.c.handled_by != "agent"))
+            .order_by(events.c.id.desc()).limit(limit))]
+
+
+def critic_revised_events(limit: int = 100) -> list[dict]:
+    """Replies the critic revised before sending (draft = original, reply =
+    what went out): shadow edit pairs for growing the eval set (3.4)."""
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(
+            sa.select(events).where(events.c.critic_verdict == "revised",
+                                    events.c.draft.is_not(None),
+                                    events.c.status.in_((SENT, FOLLOW_UP)))
+            .order_by(events.c.id.desc()).limit(limit))]
 
 
 def topic_edit_stats(since: float | None = None) -> tuple[dict, dict]:

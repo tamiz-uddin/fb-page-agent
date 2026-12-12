@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, Bot, Clock, Eye, HandHeart, Inbox, MessagesSquare, Radio, RefreshCw, Sparkles, TriangleAlert, X } from "lucide-react";
+import { ArrowRight, Bot, Clock, Eye, HandHeart, Inbox, MessagesSquare, Radio, RefreshCw, ShieldCheck, Sparkles, TriangleAlert, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { ActivityChart } from "@/components/app/ActivityChart";
 import { EventList, EventListSkeleton, PageHeader } from "@/components/app/EventList";
@@ -183,6 +183,22 @@ export function Overview() {
                 </li>
               ))}
             </ul>
+          </Card>
+        )}
+
+        {stats && stats.critic_24h.checked > 0 && (
+          <Card>
+            <CardHeader icon={<ShieldCheck className="text-info" />} title="Self-check critic"
+              subtitle="Replies checked before auto-sending in the last 24 hours. Caught = revised once, or held for you instead of sending." />
+            <div className="flex flex-wrap items-center gap-x-8 gap-y-2 px-4 py-3 text-sm">
+              <span><strong className="tabular text-lg">{stats.critic_24h.checked}</strong> <span className="text-ink-3">checked</span></span>
+              <span><strong className="tabular text-lg">{stats.critic_24h.revised}</strong> <span className="text-ink-3">revised</span></span>
+              <span><strong className="tabular text-lg">{stats.critic_24h.escalated}</strong> <span className="text-ink-3">held for you</span></span>
+              <span><strong className="tabular text-lg">{stats.critic_24h.catch_rate == null ? "—" : `${Math.round(stats.critic_24h.catch_rate * 100)}%`}</strong> <span className="text-ink-3">catch rate</span></span>
+              <Link to="/activity" className="ml-auto inline-flex items-center gap-1 text-xs text-accent hover:underline">
+                See in Activity<ArrowRight className="size-3.5" />
+              </Link>
+            </div>
           </Card>
         )}
 

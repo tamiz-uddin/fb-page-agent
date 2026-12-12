@@ -12,7 +12,7 @@ import { useLive } from "@/lib/live";
 import { useEventDetail } from "@/lib/queries";
 import { cn, modKey } from "@/lib/utils";
 import { useOpenEvent } from "@/router";
-import { CHANNEL, ChannelIcon, PLATFORM, senderName, StatusBadge } from "./status";
+import { CHANNEL, ChannelIcon, CriticBadge, criticFlags, PLATFORM, senderName, StatusBadge } from "./status";
 
 // Meta only allows standard replies within 24 hours of the person's last message.
 export const MESSAGING_WINDOW_S = 24 * 3600;
@@ -160,6 +160,17 @@ function EventBody({ eventId }: { eventId: number }) {
               <Fact label="Received"><span className="tabular">{new Date(ev.created_at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span></Fact>
               {ev.topic && <Fact label="Topic"><span className="capitalize">{ev.topic}</span></Fact>}
               {ev.confidence && <Fact label="Confidence"><span className="capitalize">{ev.confidence}</span></Fact>}
+              {ev.critic_verdict && (
+                <Fact label="Self-check">
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                    <span className="capitalize">{ev.critic_verdict === "escalate" ? "Held for you" : ev.critic_verdict}</span>
+                    <CriticBadge event={ev} />
+                    {criticFlags(ev).length > 0 && (
+                      <span className="text-xs text-ink-3">{criticFlags(ev).join(", ")}</span>
+                    )}
+                  </span>
+                </Fact>
+              )}
               <div className="col-span-full">
                 <dt className="text-[11px] text-ink-3">Reason</dt>
                 <dd className="mt-0.5 text-ink-2">{ev.reason ?? "—"}</dd>
@@ -168,7 +179,12 @@ function EventBody({ eventId }: { eventId: number }) {
           )}
           {ev.error && <Alert className="mt-3" icon={<TriangleAlert />}><strong>Facebook error:</strong> {ev.error}</Alert>}
           {ev.draft && (
-            <p className="mt-3 text-xs text-ink-3">Agent's draft before you rewrote it: <span className="line-through">{ev.draft}</span></p>
+            <p className="mt-3 text-xs text-ink-3">
+              {ev.critic_verdict === "revised" && ev.handled_by === "agent"
+                ? "Original draft before the critic revised it: "
+                : "Agent's draft before you rewrote it: "}
+              <span className="line-through">{ev.draft}</span>
+            </p>
           )}
         </section>
 

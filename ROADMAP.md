@@ -2,8 +2,13 @@
 
 Status: Phase 1 (multimodal) and step 3.1 (eval harness) implemented in the Phase 1 PR;
 Phase 2 (Memory 2.0, steps 2.1–2.5 in one PR, behind the off-by-default
-`memory2_enabled` setting) implemented in the Phase 2 PR; Phase 3 (critic) is
-still plan only and stacks on the Phase 2 branch. Agreed order with the owner
+`memory2_enabled` setting) implemented in the Phase 2 PR; Phase 3 steps
+3.2–3.4 (deterministic + LLM critic, shadow-data eval export, behind the
+off-by-default `critic_enabled` setting) implemented in the Phase 3 PR,
+stacked on the Phase 2 branch — merge Phase 2 first, then Phase 3. Step
+3.5 (judge + candidate mode) remains optional and unbuilt: the judge
+already exists as advisory (`evals.run --judge`), and candidate mode stays
+off unless eval scores justify ~2× generation cost. Agreed order with the owner
 (2026-12-12): **1) multimodal understanding, 2) Memory 2.0, 3) self-check +
 evals.** Each phase is split into PR-sized steps that ship alone, behind flags
 that default to today's behaviour. Sizes are rough effort (S ≈ an evening,

@@ -32,6 +32,9 @@ export interface AgentEvent {
   media_kind?: string | null;
   media_text?: string | null;
   media_status?: "none" | "ok" | "failed" | "skipped" | null;
+  // Self-check critic (Phase 3): null = did not run. Flags are codes only.
+  critic_verdict?: "ok" | "revised" | "escalate" | null;
+  critic_flags?: string | null; // JSON list of flag codes
 }
 
 export interface Training {
@@ -86,6 +89,11 @@ export interface Proactive {
 export interface Shadow {
   proposed: AgentEvent[];
   corrected: AgentEvent[];
+}
+
+export interface ShadowExport {
+  scenarios: Record<string, unknown>[];
+  note: string;
 }
 
 export interface Turn {
@@ -172,6 +180,8 @@ export interface VoiceExample {
 
 export type TrustRule = "default" | "auto" | "review";
 
+export type CriticScope = "personal_dm" | "dm" | "all";
+
 export interface AssistantSettings {
   trust: Record<string, TrustRule>;
   rate_limit_per_hour: number;
@@ -180,6 +190,10 @@ export interface AssistantSettings {
   voice_enabled: boolean;
   digest_enabled: boolean;
   digest_hour: number;
+  critic_enabled: boolean;
+  critic_scope: CriticScope;
+  critic_daily_cap: number;
+  critic_llm_calls_today: number;
 }
 
 export interface Insights {
@@ -241,6 +255,7 @@ export interface Stats {
   avg_latency_ms_24h: number | null;
   max_latency_ms_24h: number | null;
   hourly_24h: { hour_start: number; dm: number; comment: number }[];
+  critic_24h: { checked: number; revised: number; escalated: number; catch_rate: number | null };
 }
 
 export interface AppSettings {
@@ -457,6 +472,7 @@ export const api = {
   stats: () => request<Stats>("GET", "/stats"),
   followups: () => request<(AgentEvent & { contact: Contact | null })[]>("GET", "/followups"),
   shadow: () => request<Shadow>("GET", "/shadow"),
+  shadowExport: () => request<ShadowExport>("GET", "/shadow/export"),
   proactive: () => request<Proactive>("GET", "/proactive"),
   refreshProactive: () => request<Proactive>("GET", "/proactive?refresh=true"),
   acceptProactive: (contactId: number, text: string) =>

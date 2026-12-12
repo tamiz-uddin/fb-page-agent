@@ -6,13 +6,18 @@ import { Input, Label } from "@/components/ui/input";
 import { QueryError, Skeleton } from "@/components/ui/misc";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
-import { api, type AssistantSettings, type TrustRule } from "@/lib/api";
+import { api, type AssistantSettings, type CriticScope, type TrustRule } from "@/lib/api";
 import { keys } from "@/lib/queries";
 
 const RULES: { value: TrustRule; label: string }[] = [
   { value: "default", label: "Follow mode" },
   { value: "auto", label: "Send if sure" },
   { value: "review", label: "Always ask me" },
+];
+const CRITIC_SCOPES: { value: CriticScope; label: string }[] = [
+  { value: "personal_dm", label: "Personal DMs" },
+  { value: "dm", label: "All DMs" },
+  { value: "all", label: "DMs + comments" },
 ];
 const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }));
 
@@ -71,6 +76,29 @@ export function AssistantCard() {
             <Row label="Memory 2.0" hint="Dated facts, promises and open loops with follow-up drafts (you approve every draft; nothing auto-sends), plus recall of old conversations. Off keeps today's simple memory.">
               <OnOff value={s.memory2_enabled} label="Memory 2.0" disabled={save.isPending || !s.memory_enabled} onChange={(v) => save.mutate({ memory2_enabled: v })} />
             </Row>
+            <Row label="Self-check before sending" hint="Checks each reply that would auto-send (repeated question, tui/tumi/apni register, length, assistant-speak, plan/money promises). Flagged replies are revised once or held for you; commitments always wait for you. Off sends exactly as today.">
+              <OnOff value={s.critic_enabled} label="Self-check before sending" disabled={save.isPending} onChange={(v) => save.mutate({ critic_enabled: v })} />
+            </Row>
+            {s.critic_enabled && (
+              <>
+                <Row label="Self-check scope" hint="Which auto-send replies get checked. Personal DMs is the safe starting point.">
+                  <Select label="Self-check scope" value={s.critic_scope} options={CRITIC_SCOPES} className="h-8 w-40 text-xs"
+                    disabled={save.isPending}
+                    onChange={(v) => save.mutate({ critic_scope: v })} />
+                </Row>
+                <Row label="Checking-model calls per day" hint={`Only flagged or medium-confidence replies use the model (${s.critic_llm_calls_today} used today). 0 = free checks only; flagged replies then wait for you.`}>
+                  <form onSubmit={(e) => {
+                    e.preventDefault();
+                    const n = Number(new FormData(e.currentTarget).get("cap"));
+                    if (!save.isPending && Number.isInteger(n) && n >= 0 && n <= 1000) save.mutate({ critic_daily_cap: n });
+                  }}>
+                    <Label htmlFor="critic-cap" className="sr-only">Checking-model calls per day</Label>
+                    <Input id="critic-cap" name="cap" type="number" min={0} max={1000} disabled={save.isPending} defaultValue={s.critic_daily_cap}
+                      key={s.critic_daily_cap} className="w-20" onBlur={(e) => e.currentTarget.form?.requestSubmit()} />
+                  </form>
+                </Row>
+              </>
+            )}
             <Row label="Write in my voice" hint="Use your style profile and past replies (see Training).">
               <OnOff value={s.voice_enabled} label="Write in my voice" disabled={save.isPending} onChange={(v) => save.mutate({ voice_enabled: v })} />
             </Row>

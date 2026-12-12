@@ -102,6 +102,19 @@ class Settings:
         self.transcribe_model = os.environ.get("TRANSCRIBE_MODEL", "").strip()
         self.transcribe_key = os.environ.get("TRANSCRIBE_API_KEY", "").strip()
 
+        # Self-check critic (Phase 3, off by default; dashboard Settings >
+        # Assistant overrides these). Scope: personal_dm | dm | all. The
+        # daily cap bounds LLM-critic calls (0 = deterministic checks only;
+        # flagged replies then wait for the owner instead of auto-sending).
+        self.critic_enabled = os.environ.get("CRITIC_ENABLED", "false").lower() == "true"
+        self.critic_scope = os.environ.get("CRITIC_SCOPE", "personal_dm").strip().lower()
+        if self.critic_scope not in ("personal_dm", "dm", "all"):
+            self.critic_scope = "personal_dm"
+        try:
+            self.critic_daily_cap = max(0, min(int(os.environ.get("CRITIC_DAILY_CAP", "50")), 1000))
+        except ValueError:
+            raise RuntimeError("CRITIC_DAILY_CAP must be a whole number") from None
+
         # Telegram approvals (optional). Create a bot with @BotFather and put its token here;
         # then connect your own chat from the dashboard (Settings > Telegram).
         self.telegram_bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
