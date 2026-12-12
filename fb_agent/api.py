@@ -300,11 +300,12 @@ def get_proactive(refresh: bool = False, _: str = User) -> dict:
 
 class ProactiveBody(BaseModel):
     contact_id: int
+    fact_id: int | None = None  # set when dismissing a due-loop suggestion: closes the loop
 
 
 @router.post("/proactive/dismiss")
 def dismiss_proactive(body: ProactiveBody, _: str = User) -> dict:
-    return proactive.dismiss(body.contact_id)
+    return proactive.dismiss(body.contact_id, body.fact_id)
 
 
 class ProactiveAcceptBody(BaseModel):
@@ -927,7 +928,7 @@ def _contact_or_404(contact_id: int) -> dict:
 @router.get("/people/{contact_id}")
 def get_person(contact_id: int, _: str = User) -> dict:
     c = _contact_or_404(contact_id)
-    return {"contact": c, "facts": db.list_facts(contact_id),
+    return {"contact": c, "facts": db.list_facts(contact_id, 200),
             "events": db.list_events(sender_id=c["sender_id"], platform=c["platform"], limit=50)}
 
 
@@ -1000,6 +1001,43 @@ def forget_fact(contact_id: int, fact_id: int, _: str = User) -> dict:
     return {"ok": True}
 
 
+class FactBody(BaseModel):
+    """Owner edit of a remembered fact (Memory 2.0 fields included).
+    Explicit null clears event_date / due_at; omitted fields are untouched."""
+    text: str | None = Field(default=None, min_length=1, max_length=300)
+    kind: Literal["fact", "event", "promise", "preference", "joke", "nickname", "loop"] | None = None
+    event_date: str | None = Field(default=None, max_length=10)
+    due_at: float | None = None
+    confidence: Literal["high", "medium", "low"] | None = None
+    status: Literal["active", "done", "superseded", "expired"] | None = None
+
+
+@router.patch("/people/{contact_id}/facts/{fact_id}")
+def update_fact(contact_id: int, fact_id: int, body: FactBody, _: str = User) -> dict:
+    _contact_or_404(contact_id)
+    fields = {k: getattr(body, k) for k in body.model_fields_set}
+    if fields.get("text") is not None:
+        fields["text"] = fields["text"].strip()
+    try:
+        fact = db.update_fact(contact_id, fact_id, **fields)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if not fact:
+        raise HTTPException(status_code=404, detail="Fact not found")
+    return fact
+
+
+@router.post("/people/{contact_id}/facts/{fact_id}/dismiss")
+def dismiss_fact(contact_id: int, fact_id: int, _: str = User) -> dict:
+    """Close an open loop/promise: no follow-up draft will be made for it."""
+    _contact_or_404(contact_id)
+    fact = db.get_fact(contact_id, fact_id)
+    if not fact:
+        raise HTTPException(status_code=404, detail="Fact not found")
+    db.transition_fact(fact_id, "active", status="done")
+    return db.get_fact(contact_id, fact_id)
+
+
 @router.get("/people/{contact_id}/export")
 def export_person(contact_id: int, _: str = User) -> dict:
     """Everything stored about one person, for an access request."""
@@ -1017,6 +1055,7 @@ class AssistantBody(BaseModel):
     trust: dict[str, Literal["default", "auto", "review"]] | None = None
     rate_limit_per_hour: int | None = Field(default=None, ge=0, le=100)
     memory_enabled: bool | None = None
+    memory2_enabled: bool | None = None
     voice_enabled: bool | None = None
     digest_enabled: bool | None = None
     digest_hour: int | None = Field(default=None, ge=0, le=23)

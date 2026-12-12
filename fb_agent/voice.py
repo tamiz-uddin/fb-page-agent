@@ -74,6 +74,14 @@ def _grams(text: str) -> Counter:
 
 def similar(text: str, examples: list[dict], k: int = MAX_EXAMPLES) -> list[dict]:
     """The k examples whose incoming text is most like `text` (TF-IDF cosine over character trigrams)."""
+    return [e for _score, e in similar_scored(text, examples, k)]
+
+
+def similar_scored(text: str, examples: list[dict], k: int = MAX_EXAMPLES,
+                   min_score: float = MIN_SCORE) -> list[tuple[float, dict]]:
+    """similar() with the scores, for callers that need a relevance bar of
+    their own (Memory 2.0 fact selection / episodic recall in memory.py).
+    Each example dict needs a "text" key."""
     if not examples:
         return []
     docs = [_grams(e.get("text") or "") for e in examples]
@@ -92,10 +100,10 @@ def similar(text: str, examples: list[dict], k: int = MAX_EXAMPLES) -> list[dict
     for e, d in zip(examples, docs):
         v = vec(d)
         score = sum(w * v.get(g, 0.0) for g, w in q.items()) / (qn * norm(v))
-        if score >= MIN_SCORE:
+        if score >= min_score:
             scored.append((score, e))
     scored.sort(key=lambda x: x[0], reverse=True)
-    return [e for _, e in scored[:k]]
+    return scored[:k]
 
 
 def _clip(text: str | None, n: int = 400) -> str:

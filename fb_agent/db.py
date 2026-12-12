@@ -105,6 +105,17 @@ contacts = sa.Table(
     sqlite_autoincrement=True,
 )
 
+# Memory 2.0 (migration 0014): a fact can be a dated event, a promise or an
+# open loop to follow up, with a confidence and a lifecycle. event_date is an
+# ISO date string (YYYY-MM-DD, the day the fact is *about*, owner's timezone);
+# due_at is an epoch (when a follow-up draft becomes due). Plain strings /
+# epochs keep SQLite and PostgreSQL behaviour identical and JSON-safe.
+FACT_KINDS = ("fact", "event", "promise", "preference", "joke", "nickname", "loop")
+FACT_STATUSES = ("active", "done", "superseded", "expired")
+FACT_CONFIDENCES = ("high", "medium", "low")
+# Kinds that can become a follow-up draft when due_at passes.
+LOOP_KINDS = ("loop", "promise", "event")
+
 facts = sa.Table(
     "facts",
     metadata,
@@ -113,7 +124,15 @@ facts = sa.Table(
     sa.Column("text", sa.Text, nullable=False),
     sa.Column("source_event_id", sa.Integer),
     sa.Column("created_at", sa.Double, nullable=False),
+    sa.Column("kind", sa.String(20), nullable=False, server_default="fact"),
+    sa.Column("event_date", sa.String(10)),               # ISO date the fact is about
+    sa.Column("due_at", sa.Double),                       # epoch: follow up from here
+    sa.Column("confidence", sa.String(10), nullable=False, server_default="high"),
+    sa.Column("status", sa.String(20), nullable=False, server_default="active"),
+    sa.Column("superseded_by", sa.Integer, sa.ForeignKey("facts.id", ondelete="SET NULL", name="fk_facts_superseded_by")),
     sa.Index("idx_facts_contact", "contact_id"),
+    sa.Index("idx_facts_contact_status", "contact_id", "status"),
+    sa.Index("idx_facts_due", "status", "due_at"),
     sqlite_autoincrement=True,
 )
 
@@ -466,6 +485,9 @@ def purge_older_than(days: int) -> int:
     with _tx() as conn:
         removed = conn.execute(sa.delete(events).where(events.c.created_at < cutoff)).rowcount
         stale = sa.select(contacts.c.id).where(stale_where)
+        # Structured facts (0014) go with the person, loops included; clear the
+        # self-reference first so the delete order cannot trip the FK.
+        conn.execute(sa.update(facts).where(facts.c.contact_id.in_(stale)).values(superseded_by=None))
         conn.execute(sa.delete(facts).where(facts.c.contact_id.in_(stale)))
         conn.execute(sa.delete(contacts).where(stale_where))
         return removed
@@ -734,6 +756,14 @@ def proactive_candidates(limit: int = 50) -> list[dict]:
         return [dict(r._mapping) for r in conn.execute(stmt)]
 
 
+def loop_drafts_since(since: float) -> int:
+    """Memory 2.0 follow-up drafts created since `since` (daily rate limit)."""
+    with _tx() as conn:
+        return conn.execute(sa.select(sa.func.count()).where(
+            events.c.external_id.like("proactive:loop:%"),
+            events.c.created_at >= since)).scalar_one()
+
+
 def contact_channels(platform: str, sender_id: str) -> set[str]:
     """Which channels this person has ever been seen on ('dm' and/or 'comment')."""
     with _tx() as conn:
@@ -771,6 +801,7 @@ def delete_contact(contact_id: int) -> bool:
         c = _row(conn.execute(sa.select(contacts).where(contacts.c.id == contact_id)).first())
         if not c:
             return False
+        conn.execute(sa.update(facts).where(facts.c.contact_id == contact_id).values(superseded_by=None))
         conn.execute(sa.delete(facts).where(facts.c.contact_id == contact_id))
         conn.execute(sa.delete(events).where(events.c.platform == c["platform"], events.c.sender_id == c["sender_id"]))
         conn.execute(sa.delete(contacts).where(contacts.c.id == contact_id))
@@ -790,22 +821,128 @@ def contacts_without_profile(limit: int = 200) -> list[dict]:
             sa.select(contacts).where(contacts.c.profile_checked_at.is_(None)).limit(limit))]
 
 
-def add_facts(contact_id: int, texts: list[str], source_event_id: int | None = None) -> None:
-    rows = [{"contact_id": contact_id, "text": t, "source_event_id": source_event_id, "created_at": time.time()}
-            for t in texts if t.strip()]
+FACT_EDITABLE = {"text", "kind", "event_date", "due_at", "confidence", "status"}
+
+
+def _validate_fact_fields(fields: dict) -> None:
+    unknown = set(fields) - FACT_EDITABLE
+    if unknown:
+        raise ValueError(f"Unknown fact fields: {unknown}")
+    if "kind" in fields and fields["kind"] not in FACT_KINDS:
+        raise ValueError(f"Unknown fact kind: {fields['kind']!r}")
+    if "status" in fields and fields["status"] not in FACT_STATUSES:
+        raise ValueError(f"Unknown fact status: {fields['status']!r}")
+    if "confidence" in fields and fields["confidence"] not in FACT_CONFIDENCES:
+        raise ValueError(f"Unknown fact confidence: {fields['confidence']!r}")
+    if fields.get("event_date") is not None:
+        import datetime
+
+        try:
+            datetime.date.fromisoformat(str(fields["event_date"]))
+        except ValueError:
+            raise ValueError(f"event_date must be YYYY-MM-DD: {fields['event_date']!r}") from None
+    if fields.get("due_at") is not None and not isinstance(fields["due_at"], (int, float)):
+        raise ValueError("due_at must be epoch seconds or null")
+    if "text" in fields and not str(fields["text"]).strip():
+        raise ValueError("Fact text must not be empty")
+
+
+def add_facts(contact_id: int, items: list, source_event_id: int | None = None) -> list[int]:
+    """Add facts; each item is a plain string (legacy) or a dict with text plus
+    any of kind/event_date/due_at/confidence/status. Returns the new ids."""
+    rows = []
+    for item in items:
+        fields = {"text": item} if isinstance(item, str) else dict(item)
+        fields = {k: v for k, v in fields.items() if v is not None or k in ("event_date", "due_at")}
+        if not str(fields.get("text") or "").strip():
+            continue
+        _validate_fact_fields(fields)
+        rows.append({"contact_id": contact_id, "source_event_id": source_event_id,
+                     "created_at": time.time(), **fields})
+    ids: list[int] = []
     if rows:
         with _tx() as conn:
-            conn.execute(sa.insert(facts), rows)
+            for row in rows:
+                ids.append(conn.execute(sa.insert(facts).values(**row).returning(facts.c.id)).scalar_one())
+    return ids
 
 
-def list_facts(contact_id: int, limit: int = 50) -> list[dict]:
+def list_facts(contact_id: int, limit: int = 50, status: str | None = None) -> list[dict]:
+    """A person's facts, newest first. `status` filters (e.g. "active")."""
+    stmt = sa.select(facts).where(facts.c.contact_id == contact_id)
+    if status:
+        stmt = stmt.where(facts.c.status == status)
     with _tx() as conn:
-        return [dict(r._mapping) for r in conn.execute(
-            sa.select(facts).where(facts.c.contact_id == contact_id).order_by(facts.c.id.desc()).limit(limit))]
+        return [dict(r._mapping) for r in conn.execute(stmt.order_by(facts.c.id.desc()).limit(limit))]
+
+
+def get_fact(contact_id: int, fact_id: int) -> dict | None:
+    with _tx() as conn:
+        return _row(conn.execute(sa.select(facts).where(
+            facts.c.id == fact_id, facts.c.contact_id == contact_id)).first())
+
+
+def update_fact(contact_id: int, fact_id: int, **fields) -> dict | None:
+    """Owner edit of one fact (text/kind/dates/confidence/status)."""
+    _validate_fact_fields(fields)
+    if not fields:
+        return get_fact(contact_id, fact_id)
+    with _tx() as conn:
+        if not conn.execute(sa.update(facts).where(
+                facts.c.id == fact_id, facts.c.contact_id == contact_id).values(**fields)).rowcount:
+            return None
+        return _row(conn.execute(sa.select(facts).where(facts.c.id == fact_id)).first())
+
+
+def transition_fact(fact_id: int, from_status: str, **fields) -> bool:
+    """Compare-and-swap a fact out of `from_status` (e.g. active -> done when a
+    follow-up draft is created, so two scheduler runs cannot draft twice).
+    Internal fields (superseded_by) are allowed here, unlike owner edits."""
+    allowed = FACT_EDITABLE | {"superseded_by"}
+    unknown = set(fields) - allowed
+    if unknown:
+        raise ValueError(f"Unknown fact fields: {unknown}")
+    _validate_fact_fields({k: v for k, v in fields.items() if k in FACT_EDITABLE})
+    with _tx() as conn:
+        return conn.execute(sa.update(facts).where(
+            facts.c.id == fact_id, facts.c.status == from_status).values(**fields)).rowcount > 0
+
+
+def due_loops(now: float, limit: int = 50) -> list[dict]:
+    """Active loops/promises/events whose follow-up time has come, oldest due
+    first, with the person's platform/sender/pause state joined in."""
+    stmt = (sa.select(facts, contacts.c.platform, contacts.c.sender_id, contacts.c.name.label("contact_name"),
+                      contacts.c.relationship, contacts.c.paused_until)
+            .join(contacts, contacts.c.id == facts.c.contact_id)
+            .where(facts.c.status == "active", facts.c.kind.in_(LOOP_KINDS),
+                   facts.c.due_at.is_not(None), facts.c.due_at <= now)
+            .order_by(facts.c.due_at.asc()).limit(max(1, min(limit, 200))))
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(stmt)]
+
+
+def upcoming_loops(contact_id: int, until: float, limit: int = 20) -> list[dict]:
+    """A person's active loops due by `until` (epoch), soonest first."""
+    stmt = (sa.select(facts).where(facts.c.contact_id == contact_id, facts.c.status == "active",
+                                   facts.c.kind.in_(LOOP_KINDS), facts.c.due_at.is_not(None),
+                                   facts.c.due_at <= until)
+            .order_by(facts.c.due_at.asc()).limit(limit))
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(stmt)]
+
+
+def expire_stale_loops(cutoff: float) -> int:
+    """Close loops whose follow-up time passed long ago (before `cutoff`):
+    drafting "exam kemon hoilo?" a month late helps nobody."""
+    with _tx() as conn:
+        return conn.execute(sa.update(facts).where(
+            facts.c.status == "active", facts.c.kind.in_(LOOP_KINDS),
+            facts.c.due_at.is_not(None), facts.c.due_at < cutoff).values(status="expired")).rowcount
 
 
 def delete_fact(contact_id: int, fact_id: int) -> bool:
     with _tx() as conn:
+        conn.execute(sa.update(facts).where(facts.c.superseded_by == fact_id).values(superseded_by=None))
         return conn.execute(sa.delete(facts).where(facts.c.id == fact_id, facts.c.contact_id == contact_id)).rowcount > 0
 
 
@@ -996,6 +1133,7 @@ def set_setting(key: str, value: str) -> None:
 def clear_all() -> None:
     """Delete every row (tests only)."""
     with _tx() as conn:
+        conn.execute(sa.update(facts).values(superseded_by=None))
         conn.execute(sa.delete(facts))
         conn.execute(sa.delete(contacts))
         conn.execute(sa.delete(posts))

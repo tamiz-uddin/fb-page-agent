@@ -75,6 +75,7 @@ export interface ProactiveSuggestion {
   draft: string;
   name: string | null;
   relationship: string;
+  fact_id?: number | null; // set for Memory 2.0 due-loop suggestions; dismiss closes the loop
 }
 
 export interface Proactive {
@@ -120,12 +121,32 @@ export interface Thread {
   last: AgentEvent;
 }
 
+export type FactKind = "fact" | "event" | "promise" | "preference" | "joke" | "nickname" | "loop";
+export type FactStatus = "active" | "done" | "superseded" | "expired";
+export type FactConfidence = "high" | "medium" | "low";
+
 export interface Fact {
   id: number;
   contact_id: number;
   text: string;
   source_event_id: number | null;
   created_at: number;
+  // Memory 2.0 structured fields (migration 0014)
+  kind: FactKind;
+  event_date: string | null; // YYYY-MM-DD the fact is about
+  due_at: number | null; // epoch: follow-up draft becomes due
+  confidence: FactConfidence;
+  status: FactStatus;
+  superseded_by: number | null;
+}
+
+export interface FactPatch {
+  text?: string;
+  kind?: FactKind;
+  event_date?: string | null;
+  due_at?: number | null;
+  confidence?: FactConfidence;
+  status?: FactStatus;
 }
 
 export interface VoiceStatus {
@@ -155,6 +176,7 @@ export interface AssistantSettings {
   trust: Record<string, TrustRule>;
   rate_limit_per_hour: number;
   memory_enabled: boolean;
+  memory2_enabled: boolean;
   voice_enabled: boolean;
   digest_enabled: boolean;
   digest_hour: number;
@@ -439,7 +461,8 @@ export const api = {
   refreshProactive: () => request<Proactive>("GET", "/proactive?refresh=true"),
   acceptProactive: (contactId: number, text: string) =>
     request<{ event: AgentEvent }>("POST", "/proactive/accept", { contact_id: contactId, text }),
-  dismissProactive: (contactId: number) => request<Proactive>("POST", "/proactive/dismiss", { contact_id: contactId }),
+  dismissProactive: (contactId: number, factId?: number | null) =>
+    request<Proactive>("POST", "/proactive/dismiss", { contact_id: contactId, fact_id: factId ?? null }),
   settings: () => request<AppSettings>("GET", "/settings"),
   setMode: (mode: Mode) => request<AppSettings>("PUT", "/settings", { mode }),
   ai: () => request<AIConfig>("GET", "/ai"),
@@ -499,6 +522,10 @@ export const api = {
   resumePerson: (id: number) => request<Contact>("POST", `/people/${id}/resume`),
   forgetPerson: (id: number) => request<{ ok: boolean }>("DELETE", `/people/${id}`),
   forgetFact: (id: number, factId: number) => request<{ ok: boolean }>("DELETE", `/people/${id}/facts/${factId}`),
+  updateFact: (id: number, factId: number, body: FactPatch) =>
+    request<Fact>("PATCH", `/people/${id}/facts/${factId}`, body),
+  dismissFact: (id: number, factId: number) =>
+    request<Fact>("POST", `/people/${id}/facts/${factId}/dismiss`),
   exportPerson: (id: number) => request<unknown>("GET", `/people/${id}/export`),
 
   assistant: () => request<AssistantSettings>("GET", "/assistant"),

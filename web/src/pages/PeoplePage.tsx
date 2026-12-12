@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Download, Pause, Play, RefreshCw, Save, Search, Trash2, Users, X } from "lucide-react";
+import { ArrowLeft, Check, Download, Pause, Pencil, Play, RefreshCw, Save, Search, Trash2, Users, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
@@ -10,7 +10,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Avatar, Empty, QueryError, Skeleton } from "@/components/ui/misc";
 import { Select } from "@/components/ui/select";
-import { api, avatarUrl, type Contact, type Relationship } from "@/lib/api";
+import { api, avatarUrl, type Contact, type Fact, type FactConfidence, type FactKind, type FactStatus, type Relationship } from "@/lib/api";
 import { shortDate, timeAgo } from "@/lib/format";
 import { keys } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -211,6 +211,17 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
     onSuccess: invalidate,
     onError: (e: Error) => toast.error(e.message),
   });
+  const updateFact = useMutation({
+    mutationFn: (v: { factId: number; body: Parameters<typeof api.updateFact>[2] }) =>
+      api.updateFact(id, v.factId, v.body),
+    onSuccess: () => { invalidate(); toast.success("Saved"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const dismissFact = useMutation({
+    mutationFn: (factId: number) => api.dismissFact(id, factId),
+    onSuccess: () => { invalidate(); toast.success("Follow-up closed — no draft will be made"); },
+    onError: (e: Error) => toast.error(e.message),
+  });
   const forget = useMutation({
     mutationFn: () => api.forgetPerson(id),
     onSuccess: () => {
@@ -350,23 +361,15 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
 
       <Card>
         <CardHeader title="What the assistant remembers"
-          subtitle="Facts picked up from direct messages. Remove anything wrong or that should not be kept." />
+          subtitle="Facts picked up from direct messages, grouped by kind. Edit or remove anything wrong; close a follow-up to stop its draft." />
         {!detail.data?.facts.length ? (
           <p className="px-4 py-3 text-sm text-ink-3">Nothing yet.</p>
         ) : (
-          <ul className="divide-y divide-line">
-            {detail.data.facts.map((f) => (
-              <li key={f.id} className="flex items-start gap-3 px-4 py-2 text-sm">
-                <span className="flex-1">{f.text}</span>
-                <span className="shrink-0 text-xs text-ink-3">{shortDate(f.created_at)}</span>
-                <button aria-label="Remove this fact" disabled={forgetFact.isPending}
-                  onClick={() => forgetFact.mutate(f.id)}
-                  className="rounded p-0.5 text-ink-3 hover:bg-hover hover:text-critical disabled:pointer-events-none disabled:opacity-50">
-                  <X className="size-4" />
-                </button>
-              </li>
-            ))}
-          </ul>
+          <FactGroups facts={detail.data.facts}
+            busy={forgetFact.isPending || updateFact.isPending || dismissFact.isPending}
+            onDelete={(factId) => forgetFact.mutate(factId)}
+            onDismiss={(factId) => dismissFact.mutate(factId)}
+            onSave={(factId, body) => updateFact.mutate({ factId, body })} />
         )}
       </Card>
 
@@ -392,5 +395,145 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
         description="This permanently deletes their profile, your notes, the remembered facts and every stored message from them. It cannot be undone. Nothing is deleted on Facebook."
         action="Delete everything" loading={forget.isPending} onConfirm={() => forget.mutate()} />
     </div>
+  );
+}
+
+const KIND_LABEL: Record<FactKind, string> = {
+  fact: "Fact", event: "Event", promise: "Promise", preference: "Preference",
+  joke: "Inside joke", nickname: "Nickname", loop: "Open loop",
+};
+const KIND_OPTIONS = (Object.keys(KIND_LABEL) as FactKind[]).map((k) => ({ value: k, label: KIND_LABEL[k] }));
+const CONFIDENCE_OPTIONS: { value: FactConfidence; label: string }[] = [
+  { value: "high", label: "Sure" }, { value: "medium", label: "Unconfirmed" }, { value: "low", label: "Low — never asserted" },
+];
+const STATUS_OPTIONS: { value: FactStatus; label: string }[] = [
+  { value: "active", label: "Active" }, { value: "done", label: "Done" },
+  { value: "superseded", label: "Replaced" }, { value: "expired", label: "Expired" },
+];
+const LOOP_KINDS: FactKind[] = ["loop", "promise", "event"];
+
+/** Facts grouped the way the owner thinks about them: follow-ups first. */
+function FactGroups({ facts, busy, onDelete, onDismiss, onSave }: {
+  facts: Fact[]; busy: boolean;
+  onDelete: (factId: number) => void;
+  onDismiss: (factId: number) => void;
+  onSave: (factId: number, body: Parameters<typeof api.updateFact>[2]) => void;
+}) {
+  const active = facts.filter((f) => f.status === "active");
+  const groups: { title: string; items: Fact[] }[] = [
+    { title: "Follow-ups due", items: active.filter((f) => LOOP_KINDS.includes(f.kind) && f.due_at != null)
+        .sort((a, b) => (a.due_at ?? 0) - (b.due_at ?? 0)) },
+    { title: "Events, promises & open loops", items: active.filter((f) => LOOP_KINDS.includes(f.kind) && f.due_at == null) },
+    { title: "Nicknames & inside jokes", items: active.filter((f) => f.kind === "nickname" || f.kind === "joke") },
+    { title: "Preferences", items: active.filter((f) => f.kind === "preference") },
+    { title: "Facts", items: active.filter((f) => f.kind === "fact") },
+    { title: "Past / replaced", items: facts.filter((f) => f.status !== "active") },
+  ].filter((g) => g.items.length > 0);
+  return (
+    <div>
+      {groups.map((g) => (
+        <div key={g.title}>
+          <p className="px-4 pb-1 pt-3 text-xs font-medium uppercase tracking-wide text-ink-3">{g.title}</p>
+          <ul className="divide-y divide-line">
+            {g.items.map((f) => (
+              <FactRow key={f.id} fact={f} busy={busy}
+                onDelete={() => onDelete(f.id)} onDismiss={() => onDismiss(f.id)}
+                onSave={(body) => onSave(f.id, body)} />
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FactRow({ fact: f, busy, onDelete, onDismiss, onSave }: {
+  fact: Fact; busy: boolean;
+  onDelete: () => void; onDismiss: () => void;
+  onSave: (body: Parameters<typeof api.updateFact>[2]) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(f.text);
+  const [kind, setKind] = useState<FactKind>(f.kind);
+  const [eventDate, setEventDate] = useState(f.event_date ?? "");
+  const [dueDate, setDueDate] = useState(
+    f.due_at ? new Date(f.due_at * 1000).toISOString().slice(0, 10) : "");
+  const [confidence, setConfidence] = useState<FactConfidence>(f.confidence);
+  const [status, setStatus] = useState<FactStatus>(f.status);
+  const muted = f.status !== "active";
+  const dueSoon = f.status === "active" && f.due_at != null && f.due_at * 1000 <= Date.now() + 7 * 86400_000;
+
+  if (editing) {
+    return (
+      <li className="space-y-2 px-4 py-3 text-sm">
+        <Input value={text} maxLength={300} aria-label="Fact text" onChange={(e) => setText(e.target.value)} />
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="space-y-1 text-xs text-ink-3">Kind
+            <Select label="Fact kind" value={kind} options={KIND_OPTIONS} className="h-8 text-xs"
+              onChange={setKind} /></label>
+          <label className="space-y-1 text-xs text-ink-3">Date it is about
+            <Input type="date" value={eventDate} className="h-8 text-xs"
+              onChange={(e) => setEventDate(e.target.value)} /></label>
+          <label className="space-y-1 text-xs text-ink-3">Follow up on
+            <Input type="date" value={dueDate} className="h-8 text-xs"
+              onChange={(e) => setDueDate(e.target.value)} /></label>
+          <label className="space-y-1 text-xs text-ink-3">Confidence
+            <Select label="Confidence" value={confidence} options={CONFIDENCE_OPTIONS} className="h-8 text-xs"
+              onChange={setConfidence} /></label>
+          <label className="space-y-1 text-xs text-ink-3">Status
+            <Select label="Status" value={status} options={STATUS_OPTIONS} className="h-8 text-xs"
+              onChange={setStatus} /></label>
+          <Button size="sm" variant="primary" icon={<Save />} disabled={busy || !text.trim()}
+            onClick={() => {
+              onSave({
+                text: text.trim(), kind, confidence, status,
+                event_date: eventDate || null,
+                // Follow-up drafts become due early evening, like extracted loops.
+                due_at: dueDate ? new Date(`${dueDate}T18:00:00`).getTime() / 1000 : null,
+              });
+              setEditing(false);
+            }}>Save</Button>
+          <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+        </div>
+      </li>
+    );
+  }
+  return (
+    <li className={cn("flex items-start gap-3 px-4 py-2 text-sm", muted && "opacity-60")}>
+      <span className="min-w-0 flex-1">
+        <span className={cn(muted && "line-through decoration-ink-3/50")}>{f.text}</span>
+        <span className="mt-0.5 flex flex-wrap gap-1 text-[11px] text-ink-3">
+          <span className="rounded-full bg-panel-2 px-2 py-0.5">{KIND_LABEL[f.kind]}</span>
+          {f.event_date && <span className="rounded-full bg-panel-2 px-2 py-0.5">on {f.event_date}</span>}
+          {f.due_at != null && f.status === "active" && (
+            <span className={cn("rounded-full px-2 py-0.5", dueSoon ? "bg-warning/15 text-warning" : "bg-panel-2")}>
+              follow up {shortDate(f.due_at)}
+            </span>
+          )}
+          {f.confidence !== "high" && (
+            <span className="rounded-full bg-warning/15 px-2 py-0.5 text-warning">
+              {f.confidence === "low" ? "low confidence — not asserted" : "unconfirmed"}
+            </span>
+          )}
+          {muted && <span className="rounded-full bg-panel-2 px-2 py-0.5">{f.status}</span>}
+          <span className="px-1 py-0.5">noted {shortDate(f.created_at)}</span>
+        </span>
+      </span>
+      {f.status === "active" && LOOP_KINDS.includes(f.kind) && (
+        <button aria-label="Close this follow-up" title="Close follow-up (no draft)"
+          disabled={busy} onClick={onDismiss}
+          className="rounded p-0.5 text-ink-3 hover:bg-hover hover:text-accent disabled:pointer-events-none disabled:opacity-50">
+          <Check className="size-4" />
+        </button>
+      )}
+      <button aria-label="Edit this fact" disabled={busy} onClick={() => setEditing(true)}
+        className="rounded p-0.5 text-ink-3 hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:opacity-50">
+        <Pencil className="size-4" />
+      </button>
+      <button aria-label="Remove this fact" disabled={busy} onClick={onDelete}
+        className="rounded p-0.5 text-ink-3 hover:bg-hover hover:text-critical disabled:pointer-events-none disabled:opacity-50">
+        <X className="size-4" />
+      </button>
+    </li>
   );
 }

@@ -68,6 +68,9 @@ export function AssistantCard() {
             <Row label="Remember people" hint="Keep a summary and facts about each person from direct messages.">
               <OnOff value={s.memory_enabled} label="Remember people" disabled={save.isPending} onChange={(v) => save.mutate({ memory_enabled: v })} />
             </Row>
+            <Row label="Memory 2.0" hint="Dated facts, promises and open loops with follow-up drafts (you approve every draft; nothing auto-sends), plus recall of old conversations. Off keeps today's simple memory.">
+              <OnOff value={s.memory2_enabled} label="Memory 2.0" disabled={save.isPending || !s.memory_enabled} onChange={(v) => save.mutate({ memory2_enabled: v })} />
+            </Row>
             <Row label="Write in my voice" hint="Use your style profile and past replies (see Training).">
               <OnOff value={s.voice_enabled} label="Write in my voice" disabled={save.isPending} onChange={(v) => save.mutate({ voice_enabled: v })} />
             </Row>

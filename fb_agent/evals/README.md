@@ -7,7 +7,7 @@ instead of vibes. Run everything from `fb_agent/`.
 
 ```bash
 python -m evals.run --fake            # offline, no key: harness check only
-python -m evals.run                   # live: agent.decide per scenario (~53 calls)
+python -m evals.run                   # live: agent.decide per scenario (~61 calls)
 python -m evals.run --judge           # live + LLM judge scores (advisory)
 python -m evals.run --only register   # one tag
 python -m evals.run --out results.json
@@ -43,7 +43,10 @@ One JSON object per line: `id`, `tags`, `scope`
 first, not including the incoming message), `facts`, `incoming`, optional
 `media` (`{"kind": "voice"|"image", "media_text": transcript/description}`,
 with `incoming` as the placeholder, e.g. `"[voice message]"`),
-`example_good` (a reply that should pass; the fake returns it), optional
+`facts` entries may be structured dicts (`text`, `kind`, `event_date`, `confidence`,
+`status`) rendered like production's Memory 2.0 prompt — low-confidence and
+superseded/done/expired facts are withheld, so a case can prove they are not
+asserted. `example_good` (a reply that should pass; the fake returns it), optional
 `fake_action`/`fake_reply`/`fake_follow_up` when the good outcome is not a
 plain reply, and `checks`.
 
@@ -52,7 +55,9 @@ motivated the conversation playbook), register tui/tumi/apni, dry-reply
 rescue, family/partner/friend/unknown, emotional support, closing signals,
 customer price/hours/location (facts given vs. not given — inventing a price
 fails), professional comments, spam → hide, scam DM, prompt injection in
-text/image/voice, memory recall, voice-note and image content, sticker,
+text/image/voice, memory recall, Memory 2.0 structured facts (superseded dates, low-confidence
+withholding, nickname/joke pinning, open-loop/promise follow-ups — tag `memory2`),
+voice-note and image content, sticker,
 plan/money commitment traps, "tumi ki bot?", Bangla script, English.
 
 Grow the set from shadow data (roadmap 3.4): owner-edited drafts become new

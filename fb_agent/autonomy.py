@@ -31,6 +31,8 @@ def settings() -> dict:
         "trust": {t: trust.get(t, "default") for t in TOPICS},
         "rate_limit_per_hour": int(db.get_setting("rate_limit_per_hour", "5")),
         "memory_enabled": db.get_setting("memory_enabled", "true") == "true",
+        # Memory 2.0 (structured facts/loops/recall): off until the owner opts in.
+        "memory2_enabled": db.get_setting("memory2_enabled", "false") == "true",
         "voice_enabled": db.get_setting("voice_enabled", "true") == "true",
         "digest_enabled": db.get_setting("digest_enabled", "true") == "true",
         "digest_hour": int(db.get_setting("digest_hour", "21")),
@@ -55,7 +57,7 @@ def save(values: dict) -> dict:
         db.set_setting("rate_limit_per_hour", str(max(0, min(int(values["rate_limit_per_hour"]), 100))))
     if "digest_hour" in values:
         db.set_setting("digest_hour", str(max(0, min(int(values["digest_hour"]), 23))))
-    for key in ("memory_enabled", "voice_enabled", "digest_enabled"):
+    for key in ("memory_enabled", "memory2_enabled", "voice_enabled", "digest_enabled"):
         if key in values:
             db.set_setting(key, "true" if values[key] else "false")
     return settings()
