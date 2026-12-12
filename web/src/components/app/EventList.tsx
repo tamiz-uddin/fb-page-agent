@@ -32,7 +32,7 @@ export function EventList({ events, dense }: { events: AgentEvent[]; dense?: boo
                     {fresh.has(e.id) && e.status === "thinking" && <span className="size-1.5 rounded-full bg-accent" aria-label="New" />}
                     <span className="ml-auto shrink-0 text-xs text-ink-3 tabular">{timeAgo(e.created_at, now)}</span>
                   </div>
-                  <p className="mt-0.5 line-clamp-1 text-sm text-ink-2">{e.text}</p>
+                  <p className="mt-0.5 line-clamp-1 text-sm text-ink-2">{e.media_text ?? e.text}</p>
                   {!dense && e.reason && e.status !== "thinking" && (
                     <p className="mt-1 line-clamp-1 text-xs text-ink-3">
                       {e.status === "sent" && e.reply ? <>↳ {e.reply}</> : e.reason}

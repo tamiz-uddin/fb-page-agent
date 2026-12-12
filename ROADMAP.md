@@ -1,6 +1,6 @@
 # Roadmap: making the agent genuinely intelligent
 
-Status: plan only, nothing here is implemented yet. Agreed order with the owner
+Status: Phase 1 (multimodal) and step 3.1 (eval harness) implemented in the Phase 1 PR; Phases 2 and 3 (critic) are still plan only. Agreed order with the owner
 (2026-12-12): **1) multimodal understanding, 2) Memory 2.0, 3) self-check +
 evals.** Each phase is split into PR-sized steps that ship alone, behind flags
 that default to today's behaviour. Sizes are rough effort (S ≈ an evening,

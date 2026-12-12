@@ -10,6 +10,7 @@ export const keys = {
   shadow: ["shadow"] as const,
   settings: ["settings"] as const,
   ai: ["ai"] as const,
+  media: ["media"] as const,
   timing: ["timing"] as const,
   pageProfile: ["page", "profile"] as const,
   pagePosts: ["page", "posts"] as const,

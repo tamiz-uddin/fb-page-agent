@@ -9,6 +9,16 @@ class UnsupportedAction(ValueError):
 
 
 @dataclass(frozen=True)
+class Attachment:
+    """One non-text attachment. The URL is Meta-hosted and expires quickly,
+    so it is used during processing and never stored."""
+
+    kind: str                 # audio | image | video | file | sticker | other
+    url: str | None = None
+    title: str | None = None
+
+
+@dataclass(frozen=True)
 class Incoming:
     """One message or comment, the same shape for every platform."""
 
@@ -20,6 +30,7 @@ class Incoming:
     sender_name: str | None = None
     post_id: str | None = None
     thread_id: str | None = None  # group thread id, when the DM is in a group
+    attachments: tuple[Attachment, ...] = ()
 
 
 def hide_supported(platform: str, channel: str) -> bool:

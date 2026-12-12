@@ -103,7 +103,12 @@ def _update_locked(event: dict) -> None:
     known_facts = db.list_facts(contact["id"], 30)
     known = "\n".join(f"- {f['text']}" for f in known_facts) or "(none)"
     today = datetime.datetime.now(settings.tzinfo).date().isoformat()  # AGENT_TIMEZONE, not server time
-    exchange = f"They wrote: {(event.get('text') or '')[:1500]}"
+    # A voice note/image contributes its transcript/description, so facts
+    # spoken in a voice note are remembered like typed ones.
+    said = (event.get("text") or "")
+    if event.get("media_text"):
+        said = event["media_text"] if said.strip() in ("[voice message]", "[image]") else f"{said}\n{event['media_text']}"
+    exchange = f"They wrote: {said[:1500]}"
     # Only a reply that actually went out (SENT, or the FOLLOW_UP holding
     # reply). A DRAFT/ESCALATED/RESOLVED event's `reply` may be an unsent
     # suggestion and must not be remembered as something the owner said.

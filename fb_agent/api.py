@@ -24,6 +24,7 @@ import planner
 import proactive
 import autonomy
 import insights
+import media
 import legal
 import memory
 import page_control
@@ -625,6 +626,40 @@ def ai_forget_key(provider: Literal["mistral", "anthropic", "openai"], _: str = 
 def ai_reset(_: str = User) -> dict:
     _health_cache["data"] = None
     return ai_provider.reset_to_env()
+
+
+class MediaBody(BaseModel):
+    voice_enabled: bool | None = None
+    image_enabled: bool | None = None
+    transcribe_base_url: str | None = Field(None, max_length=500)
+    transcribe_model: str | None = Field(None, max_length=200)
+    transcribe_api_key: str | None = Field(None, max_length=500)
+
+
+@router.get("/media")
+def media_get(_: str = User) -> dict:
+    return media.public()
+
+
+@router.put("/media")
+def media_put(body: MediaBody, user: str = User) -> dict:
+    try:
+        out = media.save(body.model_dump(exclude_none=True))
+    except ai_provider.ConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    bus.publish("settings", {"media": "voice/image understanding updated", "by": user})
+    return out
+
+
+@router.delete("/media/key")
+def media_forget_key(_: str = User) -> dict:
+    return media.forget_key()
+
+
+@router.post("/media/test/{kind}")
+async def media_test(kind: Literal["vision", "transcription"], _: str = User) -> dict:
+    fn = media.test_vision if kind == "vision" else media.test_transcription
+    return await run_in_threadpool(fn)
 
 
 def _telegram_or_400() -> None:

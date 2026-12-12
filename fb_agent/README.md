@@ -99,6 +99,14 @@ A business Page instead? Keep scope "conversation"/"business" and copy
   relationship (partner/family/friend/...) so tone fits the person.
 - **Non-text messages**: voice notes, images, stickers become `[voice message]` etc.
   placeholders and get a natural reaction instead of silence.
+- **Voice/image understanding** (optional, off by default; Settings > AI > Voice & images):
+  voice notes are transcribed via an OpenAI-compatible `/audio/transcriptions` endpoint
+  (own key/model, `TRANSCRIBE_*` in .env) and images described by the chat model if it is
+  vision-capable, before the agent replies. Only the transcript/description text is stored
+  on the event (shown in Inbox/Activity, used by memory, purged with retention); media
+  bytes are never stored. Any failure falls back to the placeholder. See `ROADMAP.md`.
+- **Evals**: `python -m evals.run --fake` checks the harness offline; `python -m evals.run`
+  scores the configured model on ~50 conversation scenarios (see `fb_agent/evals/README.md`).
 - **Group threads**: replies in Messenger groups go to the thread (`events.thread_id`).
 - **Instagram** (optional): set `IG_USER_ID` to enable the Instagram connector
   (DMs + comment replies; hiding is not supported by the API).

@@ -2,30 +2,37 @@
 from config import settings
 from fb_client import hide_comment, reply_to_comment, send_message, sender_action
 
-from .base import Incoming, UnsupportedAction, as_dict, as_id, as_list, as_text
+from .base import Attachment, Incoming, UnsupportedAction, as_dict, as_id, as_list, as_text
+
+
+_KIND = {"image": "image", "audio": "audio", "voice": "audio", "video": "video", "file": "file"}
+_PLACEHOLDER = {"image": "[image]", "audio": "[voice message]", "video": "[video]", "sticker": "[sticker]"}
+
+
+def _attachments(message: dict) -> tuple[Attachment, ...]:
+    """Attachments with their (expiring, never stored) Meta URLs, for media understanding."""
+    if message.get("sticker_id"):
+        return (Attachment(kind="sticker"),)
+    out = []
+    for att in as_list(message.get("attachments")):
+        att = as_dict(att)
+        t = att.get("type") if isinstance(att.get("type"), str) else None
+        payload = as_dict(att.get("payload"))
+        url = as_text(payload.get("url")) or as_text(att.get("url"))
+        title = (att.get("title") or "").strip() if isinstance(att.get("title"), str) else ""
+        out.append(Attachment(kind=_KIND.get(t or "", "other"), url=url, title=title or None))
+    return tuple(out)
 
 
 def _placeholder(message: dict) -> str | None:
     """Non-text content as a text placeholder, so the agent reacts instead of silently dropping it."""
-    if message.get("sticker_id"):
-        return "[sticker]"
     kinds = []
-    for att in as_list(message.get("attachments")):
-        att = as_dict(att)
-        t = att.get("type") if isinstance(att.get("type"), str) else None
-        title = (att.get("title") or "").strip() if isinstance(att.get("title"), str) else ""
-        if t == "image":
-            kinds.append("[image]")
-        elif t in ("audio", "voice"):
-            kinds.append("[voice message]")
-        elif t == "video":
-            kinds.append("[video]")
-        elif t == "file":
-            kinds.append(f"[file: {title}]" if title else "[file]")
+    for att in _attachments(message):
+        if att.kind == "file":
+            kinds.append(f"[file: {att.title}]" if att.title else "[file]")
         else:
-            kinds.append(f"[{t or 'attachment'}]")
+            kinds.append(_PLACEHOLDER.get(att.kind, "[attachment]"))
     return " ".join(kinds) if kinds else None
-
 
 class FacebookConnector:
     platform = "facebook"
@@ -70,7 +77,7 @@ class FacebookConnector:
         recipient = as_id(as_dict(event.get("recipient")).get("id"))
         thread_id = recipient if recipient and recipient != settings.page_id else None  # group thread
         return Incoming(platform="facebook", channel="dm", external_id=mid, sender_id=sender_id,
-                        text=text, thread_id=thread_id)
+                        text=text, thread_id=thread_id, attachments=_attachments(message))
 
     @staticmethod
     def _comment(value: dict) -> Incoming | None:
