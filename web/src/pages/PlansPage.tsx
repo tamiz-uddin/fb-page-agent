@@ -46,14 +46,14 @@ export function PlansPage() {
   });
 
   return (
-    <div className="pb-12">
+    <div>
       <PageHeader title="Plans"
         subtitle="Tell the agent a goal — it drafts the steps, you run, edit or skip each one. Nothing happens without you." />
-      <div className="space-y-6 px-4 lg:px-8">
+      <div className="page-body space-y-4">
         <Card>
           <CardHeader title="New plan" icon={<ListChecks />}
             subtitle="Example: “answer everyone waiting in my inbox politely in Banglish” or “hide the spam comments and draft a post about tonight's match”. The agent can only use the open items in the Inbox." />
-          <form className="space-y-3 p-5" onSubmit={(e) => { e.preventDefault(); if (goal.trim() && !create.isPending) create.mutate(goal); }}>
+          <form className="space-y-3 p-4" onSubmit={(e) => { e.preventDefault(); if (goal.trim() && !create.isPending) create.mutate(goal); }}>
             <Textarea value={goal} onChange={(e) => setGoal(e.target.value)} rows={3} maxLength={2000}
               aria-label="Goal for the agent" placeholder="e.g. Reply to all my friends' messages from today, keep it casual" />
             <div>
@@ -68,7 +68,7 @@ export function PlansPage() {
             retrying={plans.isFetching} onRetry={() => plans.refetch()} />
         )}
         {plans.isLoading ? (
-          <Card className="p-5"><Skeleton className="h-24 w-full" /></Card>
+          <Card className="p-4"><Skeleton className="h-24 w-full" /></Card>
         ) : !plans.data?.length ? (plans.isError ? null : (
           <Empty icon={<ListChecks />} title="No plans yet" hint="Describe a goal above; the agent drafts the steps and you stay in control." />
         )) : (
@@ -140,7 +140,7 @@ function StepRow({ plan, step }: { plan: Plan; step: PlanStep }) {
   const withText = step.kind === "reply" || step.kind === "post";
 
   return (
-    <li className="grid gap-2 px-5 py-3.5 text-sm md:grid-cols-[auto_1fr_auto] md:items-start">
+    <li className="grid gap-2 px-4 py-2.5.5 text-sm md:grid-cols-[auto_1fr_auto] md:items-start">
       <div className="flex items-center gap-2 pt-0.5">
         <span className="text-xs text-ink-3">#{step.idx + 1}</span>
         <span className="rounded-full bg-accent/12 px-2 py-0.5 text-[11px] text-accent">{KIND_LABEL[step.kind]}</span>

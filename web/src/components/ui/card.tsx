@@ -9,7 +9,7 @@ export function CardHeader({ title, subtitle, icon, right, className }: {
   title: ReactNode; subtitle?: ReactNode; icon?: ReactNode; right?: ReactNode; className?: string;
 }) {
   return (
-    <div className={cn("flex items-start justify-between gap-4 border-b border-line px-5 py-3.5", className)}>
+    <div className={cn("flex flex-wrap items-start justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3", className)}>
       <div className="flex min-w-0 items-start gap-2.5">
         {icon && <span className="mt-0.5 text-ink-3 [&_svg]:size-4">{icon}</span>}
         <div className="min-w-0">

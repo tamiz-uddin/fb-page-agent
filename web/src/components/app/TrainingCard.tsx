@@ -61,19 +61,19 @@ export function TrainingCard() {
 
   if (q.isError && !t) {
     return (
-      <Card className="p-5">
+      <Card className="p-4">
         <QueryError title="Couldn't load training settings" error={q.error}
           retrying={q.isFetching} onRetry={() => q.refetch()} />
       </Card>
     );
   }
-  if (!t || persona === null) return <Card className="p-5"><Skeleton className="h-40 w-full" /></Card>;
+  if (!t || persona === null) return <Card className="p-4"><Skeleton className="h-40 w-full" /></Card>;
 
   return (
     <Card>
       <CardHeader title="Conversation skills" icon={<HeartHandshake />}
         subtitle="What the agent handles on its own, how it comes across, and your rules. Facts always come from Knowledge." />
-      <div className="space-y-6 p-5">
+      <div className="space-y-4 p-4">
         <div role="radiogroup" aria-label="What the agent handles" className="grid gap-3 md:grid-cols-3">
           {SCOPES.map((s) => (
             <button key={s.value} role="radio" aria-checked={t.scope === s.value} disabled={save.isPending}

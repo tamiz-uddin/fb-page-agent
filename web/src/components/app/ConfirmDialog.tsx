@@ -16,13 +16,13 @@ export function ConfirmDialog({ open, onOpenChange, title, description, action, 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <div className="space-y-2 px-5 pt-5">
+        <div className="space-y-2 px-4 pt-4">
           <DialogTitle className="text-base font-semibold">{title}</DialogTitle>
           <DialogDescription className="text-sm text-ink-2">{description}</DialogDescription>
         </div>
-        <div className="flex justify-end gap-2 px-5 py-4">
-          <Button disabled={loading} onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant={danger ? "danger" : "primary"} disabled={loading}
+        <div className="flex flex-col-reverse gap-2 px-4 py-3 sm:flex-row sm:justify-end">
+          <Button className="w-full sm:w-auto" disabled={loading} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button className="w-full sm:w-auto" variant={danger ? "danger" : "primary"} disabled={loading}
             onClick={() => { if (!loading) onConfirm(); }} loading={loading}>{action}</Button>
         </div>
       </DialogContent>

@@ -107,7 +107,7 @@ function EventBody({ eventId }: { eventId: number }) {
 
   return (
     <>
-      <header className="flex items-center gap-3 border-b border-line px-5 py-4">
+      <header className="flex items-center gap-3 border-b border-line px-4 py-3">
         <div className="relative">
           <Avatar name={name} src={detail.data?.contact ? avatarUrl(detail.data.contact.id) : null} className="size-10 text-sm" />
           <ChannelIcon channel={ev.channel} className="absolute -bottom-0.5 -right-0.5 size-4 [&_svg]:size-2.5" />
@@ -126,7 +126,7 @@ function EventBody({ eventId }: { eventId: number }) {
         <CloseButton />
       </header>
 
-      <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">
+      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5">
         {detail.isError && (
           <QueryError title="Couldn't refresh this conversation" error={detail.error}
             retrying={detail.isFetching} onRetry={() => detail.refetch()} />

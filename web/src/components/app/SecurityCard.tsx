@@ -21,7 +21,7 @@ export function SecurityCard() {
   return (
     <Card>
       <CardHeader title="Security" subtitle="Protect the dashboard: it is reachable from the internet." icon={<ShieldCheck />} />
-      <div className="flex flex-wrap items-center gap-4 p-5">
+      <div className="flex flex-wrap items-center gap-4 p-4">
         <span className={cn("grid size-10 place-items-center rounded-xl", on ? "bg-good/12 text-good" : "bg-warning/12 text-warning")}>
           {on ? <ShieldCheck className="size-5" /> : <ShieldOff className="size-5" />}
         </span>
@@ -45,13 +45,13 @@ export function SecurityCard() {
         ))}
       </div>
       {status.isError && !status.data && (
-        <div className="px-5 pb-5">
+        <div className="px-4 pb-4">
           <QueryError title="Couldn't load security status" error={status.error}
             retrying={status.isFetching} onRetry={() => status.refetch()} />
         </div>
       )}
       {on && status.data && status.data.recovery_codes_left <= 2 && (
-        <div className="px-5 pb-5">
+        <div className="px-4 pb-4">
           <Alert tone="warning">
             <strong>Few recovery codes left.</strong> Make new ones so you are not locked out if you lose your phone.
           </Alert>
@@ -76,7 +76,7 @@ export function SecurityCard() {
 
 function DialogHeader({ title, description }: { title: string; description?: string }) {
   return (
-    <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
+    <div className="flex items-start justify-between gap-4 border-b border-line px-4 py-3">
       <div>
         <DialogTitle className="text-base font-semibold">{title}</DialogTitle>
         {description && <DialogDescription className="mt-1 text-xs text-ink-3">{description}</DialogDescription>}
@@ -104,8 +104,8 @@ function SetupFlow({ onDone }: { onDone: () => void }) {
   return (
     <>
       <DialogHeader title="Turn on two-step sign-in" description="After your password, you will also enter a code from an app on your phone." />
-      <form className="space-y-5 p-5" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!enable.isPending) enable.mutate(); }}>
-        <ol className="space-y-5 text-sm">
+      <form className="space-y-4 p-4" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!enable.isPending) enable.mutate(); }}>
+        <ol className="space-y-4 text-sm">
           <li className="flex gap-4">
             <StepNo n={1} />
             <div className="min-w-0 flex-1">
@@ -181,7 +181,7 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
   return (
     <>
       <DialogHeader title="Save your recovery codes" description="If you lose your phone, each of these lets you sign in once. They are shown only now." />
-      <div className="space-y-4 p-5">
+      <div className="space-y-4 p-4">
         <ul className="grid grid-cols-2 gap-2 rounded-xl border border-line bg-panel-2 p-4 font-mono text-sm">
           {codes.map((c) => <li key={c} className="tabular text-center tracking-wider">{c}</li>)}
         </ul>
@@ -197,7 +197,7 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
           I have saved these somewhere safe (for example a password manager)
         </label>
       </div>
-      <div className="flex justify-end border-t border-line px-5 py-4">
+      <div className="flex justify-end border-t border-line px-4 py-3">
         <Button variant="primary" disabled={!saved} onClick={onDone}>Done</Button>
       </div>
     </>
@@ -232,7 +232,7 @@ function CodePrompt<T>({ title, description, action, danger, run, onDone }: {
   return (
     <>
       <DialogHeader title={title} description={description} />
-      <form className="space-y-4 p-5" onSubmit={(e) => { e.preventDefault(); if (!m.isPending) m.mutate(); }}>
+      <form className="space-y-4 p-4" onSubmit={(e) => { e.preventDefault(); if (!m.isPending) m.mutate(); }}>
         <div className="space-y-1.5">
           <Label htmlFor="confirm-code">Code</Label>
           <Input id="confirm-code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code"

@@ -75,22 +75,22 @@ export function ActivityPage() {
   const filtered = Boolean(filter.status || filter.channel || filter.platform || filter.q);
 
   return (
-    <div className="pb-12">
+    <div>
       <PageHeader title="Activity" subtitle="Every message and comment the agent has seen, and what it did with each." />
-      <div className="space-y-4 px-4 lg:px-8">
+      <div className="page-body space-y-4">
         <div className="flex flex-wrap items-center gap-2">
-          <label className="relative min-w-60 flex-1 sm:max-w-sm">
+          <label className="relative min-w-0 flex-1 basis-full sm:basis-48 sm:max-w-sm">
             <span className="sr-only">Search</span>
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search messages, replies, names" className="pl-9" />
           </label>
-          <Select label="Status" value={search.status ?? "all"} className="w-44"
+          <Select label="Status" value={search.status ?? "all"} className="min-w-36 flex-1 sm:w-44 sm:flex-none"
             onChange={(v) => navigate({ search: (p) => ({ ...p, status: v === "all" ? undefined : v }) })}
             options={[{ value: "all", label: "All statuses" }, ...STATUS_OPTIONS]} />
-          <Select label="Channel" value={search.channel ?? "all"} className="w-44"
+          <Select label="Channel" value={search.channel ?? "all"} className="min-w-36 flex-1 sm:w-44 sm:flex-none"
             onChange={(v) => navigate({ search: (p) => ({ ...p, channel: v === "all" ? undefined : (v as Channel) }) })}
             options={[{ value: "all", label: "All channels" }, { value: "dm", label: "Direct messages" }, { value: "comment", label: "Comments" }]} />
-          <Select label="Platform" value={search.platform ?? "all"} className="w-40"
+          <Select label="Platform" value={search.platform ?? "all"} className="min-w-36 flex-1 sm:w-40 sm:flex-none"
             onChange={(v) => navigate({ search: (p) => ({ ...p, platform: v === "all" ? undefined : (v as Platform) }) })}
             options={[{ value: "all", label: "All platforms" }, { value: "facebook", label: "Facebook" }, { value: "instagram", label: "Instagram" }]} />
           {filtered && (
@@ -105,7 +105,7 @@ export function ActivityPage() {
           {first.isPending ? (
             <EventListSkeleton rows={8} />
           ) : rows.length === 0 ? (first.isError ? (
-            <p className="px-5 py-8 text-center text-sm text-ink-3">Nothing loaded — use Retry above.</p>
+            <p className="px-4 py-8 text-center text-sm text-ink-3">Nothing loaded — use Retry above.</p>
           ) : (
             <Empty icon={<SearchX />} title="Nothing found"
               hint={filtered ? "Try a different search or filter." : "No messages or comments yet."} />

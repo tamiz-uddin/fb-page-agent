@@ -41,7 +41,7 @@ export function Login() {
   }
 
   return (
-    <div className="app-glow relative grid min-h-full place-items-center overflow-hidden px-4 py-10">
+    <div className="app-glow relative grid min-h-dvh place-items-center overflow-hidden px-4 py-6">
       <div aria-hidden className="pointer-events-none absolute inset-0 [background-image:radial-gradient(var(--line)_1px,transparent_1px)] [background-size:22px_22px] [mask-image:radial-gradient(ellipse_at_center,black_20%,transparent_70%)]" />
       <div className="relative w-full max-w-sm">
         <div className="mb-8 flex flex-col items-center text-center">
@@ -52,7 +52,7 @@ export function Login() {
           <h1 className="mt-5 text-xl font-semibold tracking-tight">Sign in to Page Agent</h1>
           <p className="mt-1 text-sm text-ink-3">Your social media assistant</p>
         </div>
-        <form onSubmit={submit} className="space-y-4 rounded-2xl border border-line bg-panel/80 p-6 shadow-pop backdrop-blur-xl">
+        <form onSubmit={submit} className="space-y-4 rounded-2xl border border-line bg-panel/80 p-5 shadow-pop backdrop-blur-xl sm:p-6">
           {step === "password" ? (
             <>
               <div className="space-y-1.5">
@@ -86,7 +86,7 @@ export function Login() {
           </Button>
           {step === "code" && (
             <button type="button" onClick={() => { setStep("password"); setCode(""); setPassword(""); setError(null); }}
-              className="mx-auto flex items-center gap-1 text-xs text-ink-3 hover:text-ink">
+              className="mx-auto flex min-h-9 items-center gap-1 px-2 text-xs text-ink-3 hover:text-ink">
               <ArrowLeft className="size-3.5" />Use a different account
             </button>
           )}

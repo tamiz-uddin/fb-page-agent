@@ -168,3 +168,55 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---- Layout standard -------------------------------------------------------
+   One container for every page: fluid with a readable cap, 12px gutters on
+   phones stepping up to 24px on desktop. `.page-body` adds bottom room so
+   content clears the mobile bottom navigation (incl. the safe area). */
+.page-wrap,
+.page-body {
+  width: 100%;
+  max-width: 88rem;
+  margin-inline: auto;
+  padding-inline: 0.75rem;
+}
+.page-body {
+  padding-bottom: calc(5.75rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 40rem) {
+  .page-wrap,
+  .page-body {
+    padding-inline: 1rem;
+  }
+}
+@media (min-width: 64rem) {
+  .page-wrap,
+  .page-body {
+    padding-inline: 1.5rem;
+  }
+  .page-body {
+    padding-bottom: 2rem;
+  }
+}
+
+/* Horizontally scrollable strips (segmented controls, settings tabs) without
+   a visible scrollbar; the page itself never scrolls sideways. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@layer base {
+  body {
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+    text-size-adjust: 100%;
+  }
+  img,
+  video,
+  svg {
+    max-width: 100%;
+  }
+}

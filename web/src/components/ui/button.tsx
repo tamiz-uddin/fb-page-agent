@@ -17,10 +17,11 @@ export const buttonVariants = cva(
         link: "h-auto px-0 text-accent underline-offset-4 hover:underline",
       },
       size: {
-        sm: "h-8 px-3 text-xs",
-        md: "h-9 px-3.5 text-sm",
-        lg: "h-10 px-4 text-sm",
-        icon: "size-8",
+        // Touch-first heights on small screens, compact from sm up.
+        sm: "h-9 px-3 text-xs sm:h-8",
+        md: "h-10 px-3.5 text-sm sm:h-9",
+        lg: "h-11 px-4 text-sm sm:h-10",
+        icon: "size-10 sm:size-9",
       },
     },
     defaultVariants: { variant: "secondary", size: "md" },

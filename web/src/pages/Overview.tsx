@@ -66,7 +66,7 @@ export function Overview() {
   const today = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 
   return (
-    <div className="pb-12">
+    <div>
       <PageHeader
         title={`${greeting()}, ${user ?? ""}`}
         subtitle={`${today}. Here is what your agent has been doing.`}
@@ -76,7 +76,7 @@ export function Overview() {
           </Button>
         }
       />
-      <div className="space-y-6 px-4 lg:px-8">
+      <div className="page-body space-y-4">
         {statsQ.isError && (
           <QueryError title="Couldn't load today's numbers" error={statsQ.error}
             retrying={statsQ.isFetching} onRetry={() => statsQ.refetch()} />
@@ -117,7 +117,7 @@ export function Overview() {
             <ul className="divide-y divide-line">
               {followups.slice(0, 8).map((e) => (
                 <li key={e.id}>
-                  <button onClick={() => openEvent(e.id)} className="flex w-full items-center gap-3 px-5 py-2.5 text-left text-sm hover:bg-hover">
+                  <button onClick={() => openEvent(e.id)} className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-hover">
                     <span className="min-w-0 flex-1 truncate">{e.contact?.name ?? senderName(e)}: {e.text}</span>
                     <span className="hidden max-w-72 truncate text-xs text-ink-3 sm:block">↳ {e.reply}</span>
                     <StatusBadge status={e.status} />
@@ -138,7 +138,7 @@ export function Overview() {
                 onClick={() => refreshProactive.mutate()}>Refresh</Button>} />
             <ul className="divide-y divide-line">
               {proactive.suggestions.map((s) => (
-                <li key={s.contact_id} className="flex items-start gap-3 px-5 py-2.5 text-sm">
+                <li key={s.contact_id} className="flex items-start gap-3 px-4 py-2 text-sm">
                   <span className="min-w-0 flex-1">
                     <span className="font-medium">{s.name ?? `Person #${s.contact_id}`}</span>
                     <span className="text-ink-3"> · {s.occasion}</span>
@@ -150,7 +150,7 @@ export function Overview() {
                     onClick={() => accept.mutate(s)}>Create draft</Button>
                   <button aria-label="Dismiss" disabled={accept.isPending || dismiss.isPending || refreshProactive.isPending}
                     onClick={() => dismiss.mutate(s.contact_id)}
-                    className="rounded p-1 text-ink-3 hover:bg-hover hover:text-critical disabled:pointer-events-none disabled:opacity-50">
+                    className="grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-hover hover:text-critical disabled:pointer-events-none disabled:opacity-50">
                     <X className="size-4" />
                   </button>
                 </li>
@@ -166,7 +166,7 @@ export function Overview() {
             <ul className="divide-y divide-line">
               {shadow.proposed.slice(0, 5).map((e) => (
                 <li key={`p${e.id}`}>
-                  <button onClick={() => openEvent(e.id)} className="flex w-full items-center gap-3 px-5 py-2.5 text-left text-sm hover:bg-hover">
+                  <button onClick={() => openEvent(e.id)} className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-hover">
                     <span className="min-w-0 flex-1 truncate">{e.text} <span className="text-ink-3">→ {e.reply}</span></span>
                     <StatusBadge status={e.status} />
                   </button>
@@ -174,7 +174,7 @@ export function Overview() {
               ))}
               {shadow.corrected.slice(0, 5).map((e) => (
                 <li key={`c${e.id}`}>
-                  <button onClick={() => openEvent(e.id)} className="flex w-full items-center gap-3 px-5 py-2.5 text-left text-sm hover:bg-hover">
+                  <button onClick={() => openEvent(e.id)} className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-hover">
                     <span className="min-w-0 flex-1 truncate">
                       <span className="text-ink-3 line-through">{e.draft}</span> <span>→ {e.reply}</span>
                     </span>
@@ -186,7 +186,7 @@ export function Overview() {
           </Card>
         )}
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <Kpi icon={<MessagesSquare />} tint="accent" label="Conversations, 24h"
             value={stats?.total_24h ?? (statsQ.isError ? "—" : undefined)}
             sub={stats ? `${stats.total_7d} in the last 7 days` : undefined}
@@ -202,10 +202,10 @@ export function Overview() {
             sub={stats?.max_latency_ms_24h ? `slowest ${formatMs(stats.max_latency_ms_24h)}` : "last 24 hours"} />
         </div>
 
-        <div className="grid gap-6 xl:grid-cols-5">
+        <div className="grid gap-4 xl:grid-cols-5">
           <Card className="xl:col-span-3">
             <CardHeader title="Direct messages and comments per hour" subtitle="Last 24 hours, your local time" />
-            <div className="p-5">{stats ? <ActivityChart data={stats.hourly_24h} />
+            <div className="p-4">{stats ? <ActivityChart data={stats.hourly_24h} />
               : statsQ.isError ? <p className="text-sm text-ink-3">No data — see the error above.</p>
               : <Skeleton className="h-52" />}</div>
           </Card>
@@ -277,7 +277,7 @@ function Kpi({ icon, tint, label, value, sub, chart, to }: {
       {sub && <p className="mt-1 text-xs text-ink-3">{sub}</p>}
     </>
   );
-  const cls = "rounded-xl border border-line bg-panel p-5 text-left shadow-card";
+  const cls = "rounded-xl border border-line bg-panel p-4 text-left shadow-card";
   return to ? (
     <Link to={to} className={cn(cls, "block transition-[border-color,transform] hover:-translate-y-px hover:border-line-strong")}>{body}</Link>
   ) : (

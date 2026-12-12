@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Pause, Play, RefreshCw, Save, Search, Trash2, Users, X } from "lucide-react";
+import { ArrowLeft, Download, Pause, Play, RefreshCw, Save, Search, Trash2, Users, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
@@ -34,6 +34,8 @@ export function PeoplePage() {
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
+  // Small screens show the list OR the person (with a back button), not both stacked.
+  const [showDetail, setShowDetail] = useState(false);
 
   useEffect(() => {
     const t = window.setTimeout(() => setQuery(q.trim()), 250);
@@ -45,11 +47,11 @@ export function PeoplePage() {
   const current = selected ?? list[0]?.id ?? null;
 
   return (
-    <div className="pb-12">
+    <div>
       <PageHeader title="People"
         subtitle="Everyone who messaged or commented, and what the assistant remembers about them." />
-      <div className="grid gap-6 px-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:px-8">
-        <Card className="flex max-h-[calc(100vh-11rem)] flex-col overflow-hidden">
+      <div className="page-body grid gap-4 lg:grid-cols-[minmax(0,21rem)_minmax(0,1fr)]">
+        <Card className={cn("max-h-[calc(100dvh-13rem)] flex-col overflow-hidden lg:flex lg:max-h-[calc(100dvh-10rem)]", showDetail ? "hidden" : "flex")}>
           <div className="space-y-2 border-b border-line p-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
@@ -58,7 +60,7 @@ export function PeoplePage() {
             </div>
             {tag && (
               <button onClick={() => setTag("")}
-                className="inline-flex items-center gap-1 rounded-full bg-accent/12 px-2.5 py-0.5 text-xs text-accent">
+                className="inline-flex min-h-8 items-center gap-1 rounded-full bg-accent/12 px-2.5 py-0.5 text-xs text-accent">
                 Tag: {tag} <X className="size-3" />
               </button>
             )}
@@ -84,8 +86,8 @@ export function PeoplePage() {
               <ul>
                 {list.map((c) => (
                   <li key={c.id}>
-                    <button onClick={() => setSelected(c.id)}
-                      className={cn("flex w-full items-start gap-3 border-b border-line px-4 py-3 text-left transition-colors hover:bg-hover",
+                    <button onClick={() => { setSelected(c.id); setShowDetail(true); }} aria-current={current === c.id ? "true" : undefined}
+                      className={cn("flex w-full items-start gap-3 border-b border-line px-3.5 py-2.5 text-left transition-colors hover:bg-hover",
                         current === c.id && "bg-active")}>
                       <Avatar name={displayName(c)} src={avatarUrl(c.id)} />
                       <span className="min-w-0 flex-1">
@@ -105,8 +107,13 @@ export function PeoplePage() {
           </div>
         </Card>
 
-        {current != null ? <PersonDetail key={current} id={current} onTag={setTag} onGone={() => setSelected(null)} />
-          : !people.isLoading && !people.isError && <div />}
+        <div className={cn("min-w-0", !showDetail && "hidden lg:block")}>
+          <Button variant="ghost" size="sm" className="mb-2 lg:hidden" icon={<ArrowLeft />}
+            onClick={() => setShowDetail(false)}>All people</Button>
+          {current != null ? <PersonDetail key={current} id={current} onTag={setTag}
+              onGone={() => { setSelected(null); setShowDetail(false); }} />
+            : !people.isLoading && !people.isError && <div />}
+        </div>
       </div>
     </div>
   );
@@ -245,14 +252,14 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
 
   if (detail.isError && !c) {
     return (
-      <Card className="p-5">
+      <Card className="p-4">
         <QueryError title="Couldn't load this person" error={detail.error}
           retrying={detail.isFetching} onRetry={() => detail.refetch()} />
       </Card>
     );
   }
   if (!c || !form || !base) {
-    return <Card className="space-y-3 p-5"><Skeleton className="h-8 w-48" /><Skeleton className="h-24 w-full" /></Card>;
+    return <Card className="space-y-3 p-4"><Skeleton className="h-8 w-48" /><Skeleton className="h-24 w-full" /></Card>;
   }
   const dirty = form.name !== base.name || form.notes !== base.notes || form.summary !== base.summary
     || form.tags.split(",").map((t) => t.trim()).filter(Boolean).join(",")
@@ -260,9 +267,9 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
     || form.relationship !== base.relationship;
 
   return (
-    <div className="min-w-0 space-y-6">
+    <div className="min-w-0 space-y-4">
       <Card>
-        <div className="flex flex-wrap items-center gap-4 border-b border-line px-5 py-4">
+        <div className="flex flex-wrap items-center gap-4 border-b border-line px-4 py-3">
           <Avatar name={displayName(c)} src={avatarUrl(c.id)} className="size-11 text-sm" />
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-base font-semibold">{displayName(c)}</h2>
@@ -302,7 +309,7 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
             <Button size="sm" variant="danger" icon={<Trash2 />} disabled={forget.isPending} onClick={() => setConfirm(true)}>Forget</Button>
           </div>
         </div>
-        <div className="grid gap-4 p-5 md:grid-cols-2">
+        <div className="grid gap-4 p-4 md:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="p-name">Name</Label>
             <Input id="p-name" value={form.name} maxLength={255} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -345,11 +352,11 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
         <CardHeader title="What the assistant remembers"
           subtitle="Facts picked up from direct messages. Remove anything wrong or that should not be kept." />
         {!detail.data?.facts.length ? (
-          <p className="px-5 py-4 text-sm text-ink-3">Nothing yet.</p>
+          <p className="px-4 py-3 text-sm text-ink-3">Nothing yet.</p>
         ) : (
           <ul className="divide-y divide-line">
             {detail.data.facts.map((f) => (
-              <li key={f.id} className="flex items-start gap-3 px-5 py-2.5 text-sm">
+              <li key={f.id} className="flex items-start gap-3 px-4 py-2 text-sm">
                 <span className="flex-1">{f.text}</span>
                 <span className="shrink-0 text-xs text-ink-3">{shortDate(f.created_at)}</span>
                 <button aria-label="Remove this fact" disabled={forgetFact.isPending}
@@ -368,7 +375,7 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
         <ul className="divide-y divide-line">
           {detail.data?.events.map((e) => (
             <li key={e.id}>
-              <button onClick={() => openEvent(e.id)} className="flex w-full items-start gap-3 px-5 py-3 text-left text-sm hover:bg-hover">
+              <button onClick={() => openEvent(e.id)} className="flex w-full items-start gap-3 px-4 py-2.5 text-left text-sm hover:bg-hover">
                 <span className="min-w-0 flex-1">
                   <span className="line-clamp-1">{e.text}</span>
                   {e.reply && <span className="mt-0.5 line-clamp-1 text-xs text-ink-3">↳ {e.reply}</span>}

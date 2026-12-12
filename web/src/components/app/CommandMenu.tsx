@@ -32,9 +32,9 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl p-0" aria-describedby={undefined}>
+      <DialogContent className="bottom-auto top-[6dvh] max-w-xl rounded-2xl p-0 sm:top-[10vh]" aria-describedby={undefined}>
         <DialogTitle className="sr-only">Command menu</DialogTitle>
-        <Command loop className="flex max-h-[min(70vh,32rem)] flex-col"
+        <Command loop className="flex max-h-[min(76dvh,32rem)] flex-col"
           filter={(value, search, keywords) => {
             const hay = `${value} ${(keywords ?? []).join(" ")}`.toLowerCase();
             return search.toLowerCase().split(/\s+/).every((w) => hay.includes(w)) ? 1 : 0;
@@ -42,7 +42,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
           <div className="flex items-center gap-2.5 border-b border-line px-4">
             <Search className="size-4 shrink-0 text-ink-3" />
             <Command.Input autoFocus placeholder="Search pages, actions, conversations…"
-              className="h-12 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-3" />
+              className="h-12 min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-3 sm:text-sm" />
             <Kbd>Esc</Kbd>
           </div>
           <Command.List className="flex-1 overflow-y-auto p-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-ink-3">

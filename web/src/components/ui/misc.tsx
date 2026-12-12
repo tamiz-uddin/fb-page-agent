@@ -25,8 +25,8 @@ export function Empty({ icon, title, hint, action, className }: {
   icon: ReactNode; title: string; hint?: ReactNode; action?: ReactNode; className?: string;
 }) {
   return (
-    <div className={cn("flex flex-col items-center justify-center gap-3 px-6 py-14 text-center", className)}>
-      <div className="relative grid size-12 place-items-center rounded-2xl border border-line bg-panel-2 text-ink-3 shadow-xs [&_svg]:size-5">
+    <div className={cn("flex flex-col items-center justify-center gap-2.5 px-4 py-10 text-center", className)}>
+      <div className="relative grid size-11 place-items-center rounded-2xl border border-line bg-panel-2 text-ink-3 shadow-xs [&_svg]:size-5">
         {icon}
       </div>
       <div>
@@ -48,7 +48,7 @@ export function Alert({ tone = "critical", icon, children, className }: {
   };
   return (
     <div role={tone === "critical" ? "alert" : "status"}
-      className={cn("flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed [&_svg]:mt-px [&_svg]:size-4 [&_svg]:shrink-0", tones[tone], className)}>
+      className={cn("flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs leading-relaxed [&_svg]:mt-px [&_svg]:size-4 [&_svg]:shrink-0", tones[tone], className)}>
       {icon}
       <div className="min-w-0 flex-1 text-ink-2 [&_strong]:font-medium [&_strong]:text-ink">{children}</div>
     </div>
