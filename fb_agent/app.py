@@ -33,6 +33,7 @@ import legal
 import jobs
 import media
 import memory
+import proactive
 import profiles
 import studio
 import telegram_bot
@@ -85,6 +86,24 @@ async def _purge_loop() -> None:
         except Exception:
             log.exception("Retention purge failed; will retry")  # one DB error must not kill retention
         await asyncio.sleep(6 * 3600)
+
+
+async def _loops_loop() -> None:
+    """Memory 2.0: hourly, due open loops become owner-approved drafts.
+
+    proactive.draft_due_loops is a no-op while the memory2 flag is off, and
+    itself respects pause/sleep hours/rate limits; drafts are never sent.
+    """
+    while True:
+        try:
+            created = await asyncio.to_thread(proactive.draft_due_loops)
+            if created:
+                log.info("Memory 2.0: %d follow-up draft(s) waiting in the Inbox", len(created))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Follow-up loop check failed; will retry")
+        await asyncio.sleep(3600)
 
 
 async def _digest_loop() -> None:
@@ -236,7 +255,7 @@ async def lifespan(_app: FastAPI):
         log.warning("Recovered interrupted work on startup: %s", recovered)
     bus.bind_loop(asyncio.get_running_loop())
     tasks = [asyncio.create_task(_purge_loop()), asyncio.create_task(studio.publish_loop()),
-             asyncio.create_task(_delivery_loop())]
+             asyncio.create_task(_delivery_loop()), asyncio.create_task(_loops_loop())]
     if telegram_bot.enabled():
         tasks.append(asyncio.create_task(telegram_bot.poll_forever()))
         tasks.append(asyncio.create_task(_digest_loop()))
@@ -644,7 +663,8 @@ def assistant_context(ev: dict) -> str:
     relationship = contact.get("relationship") if contact else None
     for build in (training.context,
                   lambda: voice.context_for(ev["text"] or "", ev["channel"], relationship),
-                  lambda: memory.context_for(ev["platform"], ev.get("sender_id"), ev["channel"]),
+                  lambda: memory.context_for(ev["platform"], ev.get("sender_id"), ev["channel"],
+                                             incoming_text=ev.get("media_text") or ev.get("text") or ""),
                   lambda: training.history_for(ev)):
         try:
             parts.append(build())

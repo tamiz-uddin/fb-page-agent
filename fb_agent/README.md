@@ -93,6 +93,17 @@ A business Page instead? Keep scope "conversation"/"business" and copy
 - **Proactive suggestions**: `GET /api/proactive` scans remembered facts (birthdays,
   promises, long silence) and drafts messages; accepting one creates a draft in
   the Inbox — nothing is ever sent automatically.
+- **Memory 2.0** (optional, off by default; Settings > Assistant > Memory 2.0):
+  facts become structured (kind, the date they are about, a follow-up due time,
+  confidence, lifecycle) — "20 tarikh exam" and "kal interview" resolve to real
+  dates in `AGENT_TIMEZONE`, corrections supersede the old fact, and due
+  promises/open loops become follow-up **drafts** in the Inbox (hourly check;
+  paused people and sleep hours defer; never auto-sent). The prompt gets the
+  facts most relevant to the incoming message plus nicknames/jokes and loops
+  due within a week; low-confidence facts are never asserted; messages that
+  reference the past ("ager bar bolchili…") recall matching old exchanges.
+  People page groups facts by kind with edit/dismiss/delete. Off = today's
+  simple memory, unchanged. See `ROADMAP.md` Phase 2.
 - **Shadow mode**: `GET /api/shadow` + Overview card — dry-run proposals vs what you
   actually sent (the proposal is kept on the event as `draft`).
 - **Per-relationship voice**: voice examples are matched to the sender's marked
@@ -106,7 +117,7 @@ A business Page instead? Keep scope "conversation"/"business" and copy
   on the event (shown in Inbox/Activity, used by memory, purged with retention); media
   bytes are never stored. Any failure falls back to the placeholder. See `ROADMAP.md`.
 - **Evals**: `python -m evals.run --fake` checks the harness offline; `python -m evals.run`
-  scores the configured model on ~50 conversation scenarios (see `fb_agent/evals/README.md`).
+  scores the configured model on ~61 conversation scenarios (see `fb_agent/evals/README.md`).
 - **Group threads**: replies in Messenger groups go to the thread (`events.thread_id`).
 - **Instagram** (optional): set `IG_USER_ID` to enable the Instagram connector
   (DMs + comment replies; hiding is not supported by the API).

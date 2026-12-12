@@ -48,7 +48,7 @@ export function Overview() {
     onError: (e: Error) => toast.error(e.message),
   });
   const dismiss = useMutation({
-    mutationFn: (contactId: number) => api.dismissProactive(contactId),
+    mutationFn: (s: { contact_id: number; fact_id?: number | null }) => api.dismissProactive(s.contact_id, s.fact_id),
     onSuccess: (p) => qc.setQueryData(keys.proactive, p),
     onError: (e: Error) => toast.error(e.message),
   });
@@ -149,7 +149,7 @@ export function Overview() {
                     disabled={accept.isPending || dismiss.isPending || refreshProactive.isPending}
                     onClick={() => accept.mutate(s)}>Create draft</Button>
                   <button aria-label="Dismiss" disabled={accept.isPending || dismiss.isPending || refreshProactive.isPending}
-                    onClick={() => dismiss.mutate(s.contact_id)}
+                    onClick={() => dismiss.mutate(s)}
                     className="grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-hover hover:text-critical disabled:pointer-events-none disabled:opacity-50">
                     <X className="size-4" />
                   </button>

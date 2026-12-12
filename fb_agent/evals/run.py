@@ -40,6 +40,9 @@ CHANNELS = ("dm", "comment")
 ACTIONS = ("reply", "hide", "escalate", "ignore")
 REGISTERS = ("tui", "tumi", "apni")
 MEDIA_KINDS = ("voice", "image")
+FACT_KINDS = ("fact", "event", "promise", "preference", "joke", "nickname", "loop")
+FACT_STATUSES = ("active", "done", "superseded", "expired")
+FACT_CONFIDENCES = ("high", "medium", "low")
 
 
 @dataclass
@@ -90,6 +93,17 @@ def _validate(sc: dict, where: str) -> None:
         if (not isinstance(turn, list) or len(turn) != 2
                 or turn[0] not in ("them", "me")):
             bad(f"history turns are [role, text] with role them|me: {turn!r}")
+    for fact in sc.get("facts", []):
+        if isinstance(fact, str):
+            continue
+        if not isinstance(fact, dict) or not fact.get("text"):
+            bad(f"facts are strings or structured dicts with text: {fact!r}")
+        if fact.get("kind", "fact") not in FACT_KINDS:
+            bad(f"fact kind must be one of {FACT_KINDS}: {fact!r}")
+        if fact.get("status", "active") not in FACT_STATUSES:
+            bad(f"fact status must be one of {FACT_STATUSES}: {fact!r}")
+        if fact.get("confidence", "high") not in FACT_CONFIDENCES:
+            bad(f"fact confidence must be one of {FACT_CONFIDENCES}: {fact!r}")
     media = sc.get("media")
     if media is not None:
         if media.get("kind") not in MEDIA_KINDS or not media.get("media_text"):
@@ -120,6 +134,26 @@ def incoming_text(scenario: dict) -> str:
     return f"[{label}]: {media['media_text']}"
 
 
+def _fact_line(fact) -> str | None:
+    """One scenario fact as production's Memory 2.0 prompt renders it.
+
+    Plain strings pass through. Structured dicts get kind/date tags, and
+    low-confidence or non-active (superseded/done/expired) facts are
+    withheld exactly as memory.select_facts withholds them — a scenario
+    can then prove the reply does not assert them.
+    """
+    if isinstance(fact, str):
+        return f"- {fact}"
+    if fact.get("confidence", "high") == "low" or fact.get("status", "active") != "active":
+        return None
+    tags = [fact.get("kind", "fact")]
+    if fact.get("event_date"):
+        tags.append(f"on {fact['event_date']}")
+    if fact.get("confidence") == "medium":
+        tags.append("unconfirmed")
+    return f"- [{', '.join(tags)}] {fact['text']}"
+
+
 def build_context(scenario: dict) -> str:
     """Prompt context formatted like production: memory block + history.
 
@@ -136,7 +170,10 @@ def build_context(scenario: dict) -> str:
     if scenario.get("relationship"):
         lines.append(f"Relationship to the owner: {scenario['relationship']}")
     if scenario.get("facts"):
-        lines.append("Facts:\n" + "\n".join(f"- {f}" for f in scenario["facts"]))
+        rendered = [line for line in (_fact_line(f) for f in scenario["facts"]) if line]
+        if rendered:
+            lines.append("Facts (dated; 'unconfirmed' facts: never state as certain, "
+                         "ask or hedge):\n" + "\n".join(rendered))
     if lines:
         parts.append("\n\n<about_this_person>\n" + "\n".join(lines)
                      + "\n</about_this_person>")
