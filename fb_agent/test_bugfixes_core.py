@@ -483,7 +483,7 @@ def test_timezone_helper_env_and_fallback(client, monkeypatch):
     assert str(timing.agent_timezone()) == "Asia/Dhaka"
 
 
-def test_sleep_window_capped_inside_meta_24h(client, monkeypatch):
+def test_sleep_window_auto_reply_capped_at_30s(client, monkeypatch):
     monkeypatch.delenv("AGENT_TIMEZONE", raising=False)
     cfg = {**timing.DEFAULTS, "sleep_enabled": True, "sleep_start": "01:00", "sleep_end": "00:59"}
     tz = timing.agent_timezone()
@@ -491,7 +491,7 @@ def test_sleep_window_capped_inside_meta_24h(client, monkeypatch):
 
     now = datetime.datetime(2026, 12, 11, 1, 5, tzinfo=tz).timestamp()  # just fell asleep, ~24h window
     plan = timing.plan("hi", "hello", now=now, cfg=cfg)
-    assert plan["send_at"] <= now + timing.MAX_SEND_DELAY
+    assert plan["send_at"] <= now + 30 == now + timing.MAX_SEND_DELAY
 
 
 def test_external_id_unique_per_platform(client):

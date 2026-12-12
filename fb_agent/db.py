@@ -1054,10 +1054,17 @@ def delete_post(post_id: int) -> bool:
 
 
 def claim_due_replies(now: float) -> list[dict]:
-    """Waiting replies whose time has come, marked as sending so nothing else takes them."""
+    """Waiting replies whose time has come, marked as sending so nothing else takes them.
+
+    A waiting auto-reply is also due 30 s after it was scheduled (updated_at),
+    however far out send_at sits — replies queued before the 30 s cap existed
+    (or during sleep hours) must not keep waiting past it.
+    """
     with _tx() as conn:
         due = [dict(r._mapping) for r in conn.execute(
-            sa.select(events).where(events.c.status == WAITING, events.c.send_at <= now).order_by(events.c.id))]
+            sa.select(events).where(events.c.status == WAITING,
+                                    sa.or_(events.c.send_at <= now,
+                                           events.c.updated_at <= now - 30)).order_by(events.c.id))]
         taken = []
         for ev in due:
             if conn.execute(sa.update(events).where(events.c.id == ev["id"], events.c.status == WAITING)

@@ -616,7 +616,10 @@ def _process(ev: dict, attachments=()) -> None:
         if note:
             fields["reason"] = f"{reason} {note}".strip()
     elif decision.action == "reply" and timing.settings()["enabled"]:
-        when = timing.plan(ev["text"], decision.reply, decision.emotion, _last_reply_at(ev))
+        # Decision time already spent counts against the 30 s wait cap.
+        elapsed = max(time.time() - ev["created_at"], latency_ms / 1000) if ev.get("created_at") else latency_ms / 1000
+        when = timing.plan(ev["text"], decision.reply, decision.emotion, _last_reply_at(ev),
+                           elapsed_seconds=elapsed)
         fields.update(status=db.WAITING, send_at=when["send_at"], follow_up=decision.follow_up)
         updated = db.update_event_if(ev["id"], (db.THINKING,), **fields)
         if updated is None:

@@ -8,12 +8,13 @@ then scaled by the situation:
 - upset, anxious or sad people get a quicker answer (care, not speed-matching);
 - an active back-and-forth (we replied in the last few minutes) is quicker;
 - sometimes (busy_chance) the owner is "busy" and answers a bit later.
-The result is kept between min_seconds and max_seconds. In sleep hours (optional),
-replies wait until the sleep window ends, plus a few random minutes.
-
-Every delay stays inside Meta's 24-hour reply window: max_seconds is at most 1 hour,
-and a sleep-hours wait is capped at MAX_SEND_DELAY (23 hours) however long the
-configured sleep window is.
+The result is kept between min_seconds and max_seconds, and the scheduled wait
+for an auto-reply NEVER exceeds MAX_WAIT_SECONDS (30 s) — not for the human-like
+delay and not for sleep hours. Sleep hours are still stored and still defer
+owner-approved proactive drafts (see sleep_until), but they no longer hold an
+auto-reply back: it goes out within the same 30 s cap at any hour. Time already
+spent deciding (media understanding + LLM + critic) counts against the cap, so
+a slow decision means a shorter (or zero) queue wait.
 
 Sleep hours, the daily digest, proactive "today" and insights hour/weekday
 buckets are all in the owner's timezone: AGENT_TIMEZONE (an IANA name such as
@@ -30,7 +31,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import db
 
 DEFAULT_TIMEZONE = "Asia/Dhaka"
-MAX_SEND_DELAY = 23 * 3600  # never schedule a reply past Meta's 24-hour window
+MAX_WAIT_SECONDS = 30  # hard cap: an auto-reply never waits longer than this
+MAX_SEND_DELAY = MAX_WAIT_SECONDS  # back-compat alias (was Meta's 24-hour window)
 _tz_cache: dict[str, datetime.tzinfo] = {}
 
 
@@ -63,7 +65,7 @@ def format_local(ts: float, fmt: str = "%d %b %H:%M") -> str:
 DEFAULTS = {
     "enabled": True,
     "min_seconds": 8,
-    "max_seconds": 240,
+    "max_seconds": 30,
     "typing_cps": 5.0,        # characters per second; a fast phone typer is 4-6
     "busy_chance": 0.2,       # chance of answering later, as a busy person does
     "combine": True,          # several quick messages in a row get one reply
@@ -71,15 +73,30 @@ DEFAULTS = {
     "sleep_start": "01:00",
     "sleep_end": "08:00",
 }
-LIMITS = {"min_seconds": (0, 600), "max_seconds": (5, 3600), "typing_cps": (1.0, 20.0), "busy_chance": (0.0, 1.0)}
+LIMITS = {"min_seconds": (0, MAX_WAIT_SECONDS), "max_seconds": (5, MAX_WAIT_SECONDS), "typing_cps": (1.0, 20.0), "busy_chance": (0.0, 1.0)}
 QUICKER = {"angry": 0.5, "frustrated": 0.5, "anxious": 0.5, "sad": 0.6, "confused": 0.8}
 ACTIVE_WINDOW = 300  # seconds: we replied this recently, so the chat is live
 TYPING_REFRESH = 15  # Messenger hides "typing..." after 20 s
 
 
+def _clamp(cfg: dict) -> dict:
+    """Force min/max inside the 30 s cap (legacy stored values included)."""
+    cfg = dict(cfg)
+    for key in ("min_seconds", "max_seconds"):
+        lo, hi = LIMITS[key]
+        try:
+            value = float(cfg.get(key, DEFAULTS[key]))
+        except (TypeError, ValueError):
+            value = float(DEFAULTS[key])
+        cfg[key] = int(min(max(value, lo), hi))
+    if cfg["min_seconds"] > cfg["max_seconds"]:
+        cfg["min_seconds"] = cfg["max_seconds"]
+    return cfg
+
+
 def settings() -> dict:
     stored = json.loads(db.get_setting("reply_timing", "{}") or "{}")
-    return {**DEFAULTS, **{k: v for k, v in stored.items() if k in DEFAULTS}}
+    return _clamp({**DEFAULTS, **{k: v for k, v in stored.items() if k in DEFAULTS}})
 
 
 def _hhmm(value: str) -> str:
@@ -134,9 +151,15 @@ def sleep_until(now: float, cfg: dict) -> float | None:
 
 
 def plan(incoming: str, reply: str, emotion: str = "neutral", last_reply_at: float | None = None,
-         now: float | None = None, cfg: dict | None = None, rng: random.Random | None = None) -> dict:
-    """When to show "seen", start "typing..." and send. All values are absolute times (epoch seconds)."""
-    cfg = cfg or settings()
+         now: float | None = None, cfg: dict | None = None, rng: random.Random | None = None,
+         elapsed_seconds: float = 0.0) -> dict:
+    """When to show "seen", start "typing..." and send. All values are absolute times (epoch seconds).
+
+    send_at is at most MAX_WAIT_SECONDS after `now`, and at most that long after
+    the message arrived once `elapsed_seconds` (decision time already spent) is
+    counted: a decision that already took 30 s sends immediately.
+    """
+    cfg = _clamp({**DEFAULTS, **(cfg or settings())})
     rng = rng or random.Random()
     now = time.time() if now is None else now
     if not cfg["enabled"]:
@@ -152,16 +175,11 @@ def plan(incoming: str, reply: str, emotion: str = "neutral", last_reply_at: flo
     elif rng.random() < cfg["busy_chance"]:
         total += rng.uniform(0.2, 0.6) * cfg["max_seconds"]
     total = min(max(total, cfg["min_seconds"]), cfg["max_seconds"])
-
-    send_at = now + total
-    wake = sleep_until(now, cfg)
-    if wake:
-        send_at = wake + rng.uniform(3, 25) * 60
-    # A near-24h sleep window must not push the reply past Meta's 24-hour window.
-    send_at = min(send_at, now + MAX_SEND_DELAY)
-    typing = min(typing, max(send_at - now - 1, 0))
+    # Decision time already spent counts against the wait; sleep hours never
+    # defer an auto-reply past the cap (they only defer proactive drafts).
+    wait = min(max(total - max(elapsed_seconds, 0.0), 0.0), MAX_WAIT_SECONDS)
+    send_at = now + wait
+    typing = min(typing, max(wait - 1, 0))
     typing_at = send_at - typing
     seen_at = min(now + read, typing_at)
-    if wake:
-        seen_at = typing_at  # asleep: not even "seen" until morning
     return {"seen_at": seen_at, "typing_at": typing_at, "send_at": send_at}

@@ -14,15 +14,15 @@ type Preset = "instant" | "quick" | "natural" | "relaxed" | "custom";
 
 const PRESETS: Record<Exclude<Preset, "custom">, Partial<ReplyTiming>> = {
   instant: { enabled: false },
-  quick: { enabled: true, min_seconds: 3, max_seconds: 60, busy_chance: 0.05 },
-  natural: { enabled: true, min_seconds: 8, max_seconds: 240, busy_chance: 0.2 },
-  relaxed: { enabled: true, min_seconds: 30, max_seconds: 900, busy_chance: 0.35 },
+  quick: { enabled: true, min_seconds: 3, max_seconds: 15, busy_chance: 0.05 },
+  natural: { enabled: true, min_seconds: 8, max_seconds: 30, busy_chance: 0.2 },
+  relaxed: { enabled: true, min_seconds: 15, max_seconds: 30, busy_chance: 0.35 },
 };
 const HINT: Record<Preset, string> = {
   instant: "Replies go out as soon as the agent decides.",
-  quick: "A few seconds to a minute, like someone with the chat open.",
-  natural: "Reads, thinks, types: usually under a minute, sometimes a few minutes.",
-  relaxed: "Like a busy person: often several minutes, up to 15.",
+  quick: "A few seconds, like someone with the chat open.",
+  natural: "Reads, thinks, types — always out within 30 seconds.",
+  relaxed: "Like a busy person, but never more than 30 seconds.",
   custom: "Your own limits below.",
 };
 
@@ -69,8 +69,8 @@ export function ReplyTimingCard() {
 
   const saveLimits = () => {
     const lo = Number(min), hi = Number(max);
-    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < 0 || hi < 5 || lo > hi) {
-      toast.error("Use a minimum of 0 or more and a maximum of at least 5 seconds, above the minimum.");
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < 0 || hi < 5 || hi > 30 || lo > hi) {
+      toast.error("Use a minimum of 0 or more and a maximum between 5 and 30 seconds, above the minimum.");
       return;
     }
     if (lo !== t.min_seconds || hi !== t.max_seconds) save.mutate({ enabled: true, min_seconds: lo, max_seconds: hi });
@@ -79,7 +79,7 @@ export function ReplyTimingCard() {
   return (
     <Card>
       <CardHeader title="Reply timing" icon={<Timer />}
-        subtitle="Answer like a person: show seen, type for a while, then send. Always well inside Meta's 24-hour reply window." />
+        subtitle="Answer like a person: show seen, type for a while, then send — never more than 30 seconds after the message arrives." />
       <div className="divide-y divide-line">
         <Row title="Speed" hint={HINT[preset]}>
           <Segmented<Preset> label="Reply speed" value={preset} disabled={save.isPending}
@@ -95,12 +95,12 @@ export function ReplyTimingCard() {
         </Row>
 
         {on && preset === "custom" && (
-          <Row title="Limits" hint="Every reply waits at least the minimum and at most the maximum, in seconds.">
+          <Row title="Limits" hint="Every auto-reply waits at least the minimum and at most the maximum, in seconds (30 max, decision time included).">
             <div className="flex items-center gap-2 text-sm">
-              <Input aria-label="Minimum seconds" type="number" min={0} max={600} value={min} disabled={save.isPending} className="w-20"
+              <Input aria-label="Minimum seconds" type="number" min={0} max={30} value={min} disabled={save.isPending} className="w-20"
                 onChange={(e) => setMin(e.target.value)} onBlur={saveLimits} />
               <span className="text-ink-3">to</span>
-              <Input aria-label="Maximum seconds" type="number" min={5} max={3600} value={max} disabled={save.isPending} className="w-24"
+              <Input aria-label="Maximum seconds" type="number" min={5} max={30} value={max} disabled={save.isPending} className="w-24"
                 onChange={(e) => setMax(e.target.value)} onBlur={saveLimits} />
               <span className="text-ink-3">s</span>
             </div>
@@ -117,8 +117,8 @@ export function ReplyTimingCard() {
               <Toggle label="Combine quick messages" checked={t.combine} disabled={save.isPending} onChange={(v) => save.mutate({ combine: v })} />
             </Row>
             <Row title="Sleep hours" hint={t.sleep_enabled
-              ? `Messages between ${t.sleep_start} and ${t.sleep_end} are answered in the morning (server time).`
-              : "Reply at any hour."}>
+              ? `Auto-replies still go out within 30 seconds at night; sleep hours (${t.sleep_start}–${t.sleep_end}) only defer proactive follow-up drafts.`
+              : "Reply at any hour. Turning this on only defers proactive follow-up drafts — auto-replies still go out within 30 seconds."}>
               <div className="flex items-center gap-2">
                 {t.sleep_enabled && (
                   <>
