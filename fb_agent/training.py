@@ -57,14 +57,32 @@ def _clip(text: str | None, n: int = 500) -> str:
     return text if len(text) <= n else text[:n] + "…"
 
 
+AVOID_LINES = 4  # recent sent lines listed so the model does not repeat itself
+
+
 def format_history(turns: list[tuple[str, str]], mode: str | None = None) -> str:
-    """turns: (role, text) oldest first, role "them" (the other person) or "me" (the owner's side)."""
+    """turns: (role, text) oldest first, role "them" (the other person) or "me" (the owner's side).
+
+    Also appends an <avoid_repeating> section with the owner's most recent
+    sent lines: models left to themselves re-ask the same question every
+    turn ("valo achi, tui?" ... "tui?"), which reads as interrogation and
+    kills the chat. Naming the lines explicitly stops that far better than
+    a general "don't repeat yourself" instruction.
+    """
     if not turns:
         return ""
     personal = (mode or scope()) == "personal"
     label = {"them": "Them" if personal else "Customer", "me": "Me" if personal else "Page"}
-    lines = [f"{label[role]}: {_clip(text)}" for role, text in turns[-HISTORY_TURNS * 2:] if text]
-    return "\n\n<conversation_so_far>\n" + "\n".join(lines) + "\n</conversation_so_far>"
+    recent = [(role, text) for role, text in turns[-HISTORY_TURNS * 2:] if text and text.strip()]
+    lines = [f"{label[role]}: {_clip(text)}" for role, text in recent]
+    out = "\n\n<conversation_so_far>\n" + "\n".join(lines) + "\n</conversation_so_far>"
+    sent = [_clip(text, 160) for role, text in recent if role == "me"][-AVOID_LINES:]
+    if sent:
+        out += ("\n\n<avoid_repeating>\nYour most recent sent lines in this chat — do not ask the same "
+                "question again or reuse this phrasing; react to what they said, add something, or "
+                "branch to a new thread instead:\n"
+                + "\n".join(f"- {line}" for line in sent) + "\n</avoid_repeating>")
+    return out
 
 
 def history_for(ev: dict) -> str:
