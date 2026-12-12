@@ -4,7 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
-import { Alert, Kbd, Skeleton } from "@/components/ui/misc";
+import { Alert, Kbd, QueryError, Skeleton } from "@/components/ui/misc";
 import { api } from "@/lib/api";
 import { keys } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -67,9 +67,9 @@ export function TelegramCard() {
         </div>
         {s?.configured && !s.error && (connected ? (
           <div className="flex gap-2">
-            <Button size="sm" onClick={() => test.mutate()} loading={test.isPending}>Send test</Button>
+            <Button size="sm" onClick={() => test.mutate()} loading={test.isPending} disabled={disconnect.isPending}>Send test</Button>
             <Button size="sm" variant="danger" icon={<Unplug />} onClick={() => disconnect.mutate()}
-              loading={disconnect.isPending}>Disconnect</Button>
+              loading={disconnect.isPending} disabled={test.isPending}>Disconnect</Button>
           </div>
         ) : (
           <Button variant="primary" size="sm" icon={<ExternalLink />} onClick={() => pair.mutate()} loading={pair.isPending}>
@@ -78,6 +78,12 @@ export function TelegramCard() {
         ))}
       </div>
 
+      {status.isError && !s && (
+        <div className="px-5 pb-5">
+          <QueryError title="Couldn't load Telegram status" error={status.error}
+            retrying={status.isFetching} onRetry={() => status.refetch()} />
+        </div>
+      )}
       {pairing && !connected && (
         <div className="px-5 pb-5">
           <Alert tone="info">

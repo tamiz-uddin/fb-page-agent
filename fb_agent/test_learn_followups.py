@@ -26,8 +26,8 @@ def _login(client):
 
 def test_learn_from_edits_marks_frequently_rewritten_topics(client):
     _login(client)
-    # 6 agent replies on "prices", owner rewrote 4 of them -> review
-    for i in range(6):
+    # 6 agent-drafted replies on "prices", owner rewrote 4 of them -> review
+    for i in range(2):
         db.insert_event(platform="facebook", channel="dm", external_id=f"a{i}", sender_id="9",
                         text="koto?", action="reply", reply="500 tk", topic="prices",
                         status=db.SENT, handled_by="agent")
@@ -52,7 +52,7 @@ def test_learn_from_edits_marks_frequently_rewritten_topics(client):
 def test_learn_from_edits_needs_enough_samples(client):
     db.insert_event(platform="facebook", channel="dm", external_id="a", sender_id="9", text="x",
                     action="reply", reply="r", draft="d", topic="prices", status=db.SENT, handled_by="admin")
-    assert autonomy.learn_from_edits() == []  # too few agent replies to judge
+    assert autonomy.learn_from_edits() == []  # too few agent-drafted replies to judge
 
 
 def test_followups_endpoint(client):

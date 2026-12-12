@@ -11,7 +11,7 @@
 import logging
 import threading
 import time
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -26,12 +26,65 @@ AVATAR_MAX_BYTES = 2_000_000
 _AVATAR_HOSTS = (".fbsbx.com", ".fbcdn.net", ".facebook.com")
 _avatars: dict[int, tuple[float, bytes, str] | tuple[float, None, None]] = {}
 _lock = threading.Lock()
-_http = httpx.Client(timeout=10.0, follow_redirects=True)
 
 
 def _allowed(url: str) -> bool:
     u = urlparse(url)
     return u.scheme == "https" and bool(u.hostname) and u.hostname.endswith(_AVATAR_HOSTS)
+
+
+class _Blocked(Exception):
+    """The image download was aborted (too large, or redirected off Meta)."""
+
+
+class _TooLarge(_Blocked):
+    pass
+
+
+def _check_redirect(resp: httpx.Response) -> None:
+    """Refuse to follow a redirect off Meta's image hosts (the request to the
+    redirect target must not happen at all, not just be discarded after)."""
+    if resp.is_redirect:
+        location = resp.headers.get("location")
+        if location and not _allowed(urljoin(str(resp.url), location)):
+            raise _Blocked("redirect off Meta image hosts")
+
+
+class _CappedClient(httpx.Client):
+    """An httpx client whose get() streams the body and never buffers more
+    than max_bytes, instead of downloading the whole image and only then
+    checking its size. Non-200, non-image, or redirected-off-Meta responses
+    are returned with an empty body without downloading it at all."""
+
+    def get(self, url, *, max_bytes: int = AVATAR_MAX_BYTES, **kwargs) -> httpx.Response:  # type: ignore[override]
+        with self.stream("GET", url, **kwargs) as resp:
+            ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+            headers = {k: v for k, v in resp.headers.items()
+                       if k.lower() not in ("content-length", "content-encoding")}
+            if resp.status_code != 200 or not ctype.startswith("image/") or not _allowed(str(resp.url)):
+                return httpx.Response(resp.status_code, headers=headers, content=b"", request=resp.request)
+            declared = resp.headers.get("content-length")
+            try:
+                if declared is not None and int(declared) > max_bytes:
+                    raise _TooLarge
+            except ValueError:
+                pass  # an unparsable length is caught by the streaming cap below
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in resp.iter_bytes(65_536):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise _TooLarge
+                chunks.append(chunk)
+            return httpx.Response(resp.status_code, headers=headers,
+                                  content=b"".join(chunks), request=resp.request)
+
+
+# trust_env=False: an ambient proxy env var must not reroute (or, if
+# malformed, crash) image fetches.
+_http = _CappedClient(timeout=10.0, follow_redirects=True, trust_env=False,
+                      event_hooks={"response": [_check_redirect]})
+_image_http = _CappedClient(timeout=10.0, follow_redirects=False, trust_env=False)
 
 
 def _lookup(contact: dict) -> dict:
@@ -47,7 +100,8 @@ def _lookup(contact: dict) -> dict:
 def refresh(contact: dict, overwrite: bool = False) -> dict:
     """Fetch the person's public name. Keeps a name the owner typed unless `overwrite`."""
     data = _lookup(contact)
-    name = (data.get("name") or " ".join(p for p in (data.get("first_name"), data.get("last_name")) if p)).strip()
+    parts = [str(data[k]) for k in ("first_name", "last_name") if data.get(k)]
+    name = (str(data["name"]) if data.get("name") else " ".join(parts)).strip()
     fields: dict = {"profile_checked_at": time.time()}
     if name and (overwrite or not contact.get("name")):
         fields["name"] = name[:255]
@@ -91,7 +145,7 @@ def avatar(contact: dict) -> tuple[bytes, str] | None:
             if (resp.status_code == 200 and ctype.startswith("image/") and _allowed(str(resp.url))
                     and len(resp.content) <= AVATAR_MAX_BYTES):
                 result = (resp.content, ctype)
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, _Blocked) as exc:
             log.info("Profile picture for person %s failed: %s", contact["id"], type(exc).__name__)
     with _lock:
         if len(_avatars) > 1000:
@@ -115,8 +169,8 @@ def fetch_image(url: str) -> tuple[bytes, str] | None:
     if hit and now - hit[0] < AVATAR_TTL:
         return hit[1], hit[2]
     try:
-        resp = httpx.get(url, timeout=10.0, follow_redirects=False)
-    except httpx.HTTPError:
+        resp = _image_http.get(url, max_bytes=IMAGE_MAX_BYTES)
+    except (httpx.HTTPError, _Blocked):
         return None
     ctype = resp.headers.get("content-type", "").split(";")[0]
     if resp.status_code != 200 or not ctype.startswith("image/") or len(resp.content) > IMAGE_MAX_BYTES:

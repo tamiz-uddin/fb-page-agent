@@ -8,12 +8,12 @@ import { Sparkline } from "@/components/app/Sparkline";
 import { senderName, STATUS, StatusBadge } from "@/components/app/status";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
-import { Empty, Skeleton } from "@/components/ui/misc";
+import { Empty, QueryError, Skeleton } from "@/components/ui/misc";
 import { api, type ProactiveSuggestion, type Status } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatMs, timeAgo } from "@/lib/format";
 import { useLive } from "@/lib/live";
-import { healthQuery, keys, statsQuery } from "@/lib/queries";
+import { healthQuery, keys, proactiveQuery, statsQuery } from "@/lib/queries";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useOpenEvent } from "@/router";
@@ -26,11 +26,16 @@ function greeting() {
 export function Overview() {
   const { user } = useAuth();
   const { events } = useLive();
-  const { data: stats } = useQuery(statsQuery);
-  const { data: health } = useQuery(healthQuery);
-  const { data: followups } = useQuery({ queryKey: keys.followups, queryFn: api.followups, refetchInterval: 60_000 });
-  const { data: proactive } = useQuery({ queryKey: keys.proactive, queryFn: api.proactive, refetchInterval: 300_000 });
-  const { data: shadow } = useQuery({ queryKey: keys.shadow, queryFn: api.shadow, refetchInterval: 60_000 });
+  const statsQ = useQuery(statsQuery);
+  const healthQ = useQuery(healthQuery);
+  const followupsQ = useQuery({ queryKey: keys.followups, queryFn: api.followups, refetchInterval: 60_000 });
+  const proactiveQ = useQuery(proactiveQuery);
+  const shadowQ = useQuery({ queryKey: keys.shadow, queryFn: api.shadow, refetchInterval: 60_000 });
+  const { data: stats } = statsQ;
+  const { data: health } = healthQ;
+  const { data: followups } = followupsQ;
+  const { data: proactive } = proactiveQ;
+  const { data: shadow } = shadowQ;
   const openEvent = useOpenEvent();
   const qc = useQueryClient();
   const accept = useMutation({
@@ -72,6 +77,26 @@ export function Overview() {
         }
       />
       <div className="space-y-6 px-4 lg:px-8">
+        {statsQ.isError && (
+          <QueryError title="Couldn't load today's numbers" error={statsQ.error}
+            retrying={statsQ.isFetching} onRetry={() => statsQ.refetch()} />
+        )}
+        {healthQ.isError && (
+          <QueryError title="Couldn't check the connection" error={healthQ.error}
+            retrying={healthQ.isFetching} onRetry={() => healthQ.refetch()} />
+        )}
+        {followupsQ.isError && (
+          <QueryError title="Couldn't load follow-ups" error={followupsQ.error}
+            retrying={followupsQ.isFetching} onRetry={() => followupsQ.refetch()} />
+        )}
+        {proactiveQ.isError && (
+          <QueryError title="Couldn't load message ideas" error={proactiveQ.error}
+            retrying={proactiveQ.isFetching} onRetry={() => proactiveQ.refetch()} />
+        )}
+        {shadowQ.isError && (
+          <QueryError title="Couldn't load shadow mode" error={shadowQ.error}
+            retrying={shadowQ.isFetching} onRetry={() => shadowQ.refetch()} />
+        )}
         {problems > 0 && (
           <Link to="/settings"
             className="group flex items-center gap-3 rounded-xl border border-warning/30 bg-warning/8 px-4 py-3 text-sm transition-colors hover:bg-warning/12">
@@ -109,6 +134,7 @@ export function Overview() {
             <CardHeader icon={<Sparkles className="text-accent" />} title="Worth a message?"
               subtitle={`Ideas from what the agent remembers${proactive.generated_at ? ` · generated ${timeAgo(proactive.generated_at)}` : ""}. Accepting creates a draft in the Inbox — you send it.`}
               right={<Button size="sm" variant="ghost" icon={<RefreshCw />} loading={refreshProactive.isPending}
+                disabled={accept.isPending || dismiss.isPending}
                 onClick={() => refreshProactive.mutate()}>Refresh</Button>} />
             <ul className="divide-y divide-line">
               {proactive.suggestions.map((s) => (
@@ -118,10 +144,13 @@ export function Overview() {
                     <span className="text-ink-3"> · {s.occasion}</span>
                     <span className="mt-0.5 block whitespace-pre-wrap text-xs text-ink-2">{s.draft}</span>
                   </span>
-                  <Button size="sm" variant="primary" loading={accept.isPending}
+                  <Button size="sm" variant="primary"
+                    loading={accept.isPending && accept.variables?.contact_id === s.contact_id}
+                    disabled={accept.isPending || dismiss.isPending || refreshProactive.isPending}
                     onClick={() => accept.mutate(s)}>Create draft</Button>
-                  <button aria-label="Dismiss" onClick={() => dismiss.mutate(s.contact_id)}
-                    className="rounded p-1 text-ink-3 hover:bg-hover hover:text-critical">
+                  <button aria-label="Dismiss" disabled={accept.isPending || dismiss.isPending || refreshProactive.isPending}
+                    onClick={() => dismiss.mutate(s.contact_id)}
+                    className="rounded p-1 text-ink-3 hover:bg-hover hover:text-critical disabled:pointer-events-none disabled:opacity-50">
                     <X className="size-4" />
                   </button>
                 </li>
@@ -158,24 +187,27 @@ export function Overview() {
         )}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Kpi icon={<MessagesSquare />} tint="accent" label="Conversations, 24h" value={stats?.total_24h}
+          <Kpi icon={<MessagesSquare />} tint="accent" label="Conversations, 24h"
+            value={stats?.total_24h ?? (statsQ.isError ? "—" : undefined)}
             sub={stats ? `${stats.total_7d} in the last 7 days` : undefined}
             chart={<Sparkline values={hourlyTotals} />} />
           <Kpi icon={<Bot />} tint="good" label="Handled by agent"
-            value={rate == null ? (stats ? "—" : undefined) : `${Math.round(rate * 100)}%`}
+            value={rate == null ? (stats || statsQ.isError ? "—" : undefined) : `${Math.round(rate * 100)}%`}
             sub="replied, hidden or ignored"
             chart={rate != null ? <Meter value={rate} /> : undefined} />
           <Kpi icon={<Inbox />} tint={stats && stats.needs_attention > 0 ? "warning" : "muted"} label="Needs you"
-            value={stats?.needs_attention} sub="escalations, drafts and errors" to="/inbox" />
+            value={stats?.needs_attention ?? (statsQ.isError ? "—" : undefined)} sub="escalations, drafts and errors" to="/inbox" />
           <Kpi icon={<Clock />} tint="violet" label="Avg response"
-            value={stats ? formatMs(stats.avg_latency_ms_24h) : undefined}
+            value={stats ? formatMs(stats.avg_latency_ms_24h) : statsQ.isError ? "—" : undefined}
             sub={stats?.max_latency_ms_24h ? `slowest ${formatMs(stats.max_latency_ms_24h)}` : "last 24 hours"} />
         </div>
 
         <div className="grid gap-6 xl:grid-cols-5">
           <Card className="xl:col-span-3">
             <CardHeader title="Direct messages and comments per hour" subtitle="Last 24 hours, your local time" />
-            <div className="p-5">{stats ? <ActivityChart data={stats.hourly_24h} /> : <Skeleton className="h-52" />}</div>
+            <div className="p-5">{stats ? <ActivityChart data={stats.hourly_24h} />
+              : statsQ.isError ? <p className="text-sm text-ink-3">No data — see the error above.</p>
+              : <Skeleton className="h-52" />}</div>
           </Card>
 
           <Card className="flex flex-col xl:col-span-2">
@@ -186,7 +218,7 @@ export function Overview() {
               right={<Button asChild variant="ghost" size="sm"><Link to="/activity">View all</Link></Button>}
             />
             <div className="max-h-[24rem] flex-1 overflow-y-auto">
-              {events.length === 0 && !stats ? (
+              {events.length === 0 && !stats && !statsQ.isError ? (
                 <EventListSkeleton rows={4} />
               ) : events.length === 0 ? (
                 <Empty icon={<MessagesSquare />} title="Waiting for the first message"

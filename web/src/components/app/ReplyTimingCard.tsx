@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/misc";
+import { QueryError, Skeleton } from "@/components/ui/misc";
 import { Segmented } from "@/components/ui/segmented";
 import { api, type ReplyTiming } from "@/lib/api";
 import { keys } from "@/lib/queries";
@@ -55,6 +55,14 @@ export function ReplyTimingCard() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  if (q.isError && !t) {
+    return (
+      <Card className="p-5">
+        <QueryError title="Couldn't load reply timing" error={q.error}
+          retrying={q.isFetching} onRetry={() => q.refetch()} />
+      </Card>
+    );
+  }
   if (!t) return <Card className="p-5"><Skeleton className="h-24 w-full" /></Card>;
   const preset = custom ? "custom" : presetOf(t);
   const on = t.enabled;
@@ -74,7 +82,7 @@ export function ReplyTimingCard() {
         subtitle="Answer like a person: show seen, type for a while, then send. Always well inside Meta's 24-hour reply window." />
       <div className="divide-y divide-line">
         <Row title="Speed" hint={HINT[preset]}>
-          <Segmented<Preset> label="Reply speed" value={preset}
+          <Segmented<Preset> label="Reply speed" value={preset} disabled={save.isPending}
             onChange={(p) => {
               setCustom(p === "custom");
               if (p !== "custom") save.mutate(PRESETS[p]);
@@ -89,10 +97,10 @@ export function ReplyTimingCard() {
         {on && preset === "custom" && (
           <Row title="Limits" hint="Every reply waits at least the minimum and at most the maximum, in seconds.">
             <div className="flex items-center gap-2 text-sm">
-              <Input aria-label="Minimum seconds" type="number" min={0} max={600} value={min} className="w-20"
+              <Input aria-label="Minimum seconds" type="number" min={0} max={600} value={min} disabled={save.isPending} className="w-20"
                 onChange={(e) => setMin(e.target.value)} onBlur={saveLimits} />
               <span className="text-ink-3">to</span>
-              <Input aria-label="Maximum seconds" type="number" min={5} max={3600} value={max} className="w-24"
+              <Input aria-label="Maximum seconds" type="number" min={5} max={3600} value={max} disabled={save.isPending} className="w-24"
                 onChange={(e) => setMax(e.target.value)} onBlur={saveLimits} />
               <span className="text-ink-3">s</span>
             </div>
@@ -102,11 +110,11 @@ export function ReplyTimingCard() {
         {on && (
           <>
             <Row title="Typing speed" hint={`About ${Math.round(t.typing_cps * 12)} words a minute. Longer replies take longer to "type".`}>
-              <Segmented<string> label="Typing speed" value={String(t.typing_cps)} onChange={(v) => save.mutate({ typing_cps: Number(v) })}
+              <Segmented<string> label="Typing speed" value={String(t.typing_cps)} disabled={save.isPending} onChange={(v) => save.mutate({ typing_cps: Number(v) })}
                 options={[{ value: "3", label: "Slow" }, { value: "5", label: "Normal" }, { value: "8", label: "Fast" }]} />
             </Row>
             <Row title="Combine quick messages" hint={`"hi" … "kemon acho?" … "free acho?" gets one reply to all of them, not three.`}>
-              <Toggle label="Combine quick messages" checked={t.combine} onChange={(v) => save.mutate({ combine: v })} />
+              <Toggle label="Combine quick messages" checked={t.combine} disabled={save.isPending} onChange={(v) => save.mutate({ combine: v })} />
             </Row>
             <Row title="Sleep hours" hint={t.sleep_enabled
               ? `Messages between ${t.sleep_start} and ${t.sleep_end} are answered in the morning (server time).`
@@ -114,14 +122,14 @@ export function ReplyTimingCard() {
               <div className="flex items-center gap-2">
                 {t.sleep_enabled && (
                   <>
-                    <Input aria-label="Sleep from" type="time" value={t.sleep_start} className="w-28"
+                    <Input aria-label="Sleep from" type="time" value={t.sleep_start} disabled={save.isPending} className="w-28"
                       onChange={(e) => e.target.value && save.mutate({ sleep_start: e.target.value })} />
                     <span className="text-xs text-ink-3">to</span>
-                    <Input aria-label="Sleep until" type="time" value={t.sleep_end} className="w-28"
+                    <Input aria-label="Sleep until" type="time" value={t.sleep_end} disabled={save.isPending} className="w-28"
                       onChange={(e) => e.target.value && save.mutate({ sleep_end: e.target.value })} />
                   </>
                 )}
-                <Toggle label="Sleep hours" checked={t.sleep_enabled} onChange={(v) => save.mutate({ sleep_enabled: v })} />
+                <Toggle label="Sleep hours" checked={t.sleep_enabled} disabled={save.isPending} onChange={(v) => save.mutate({ sleep_enabled: v })} />
               </div>
             </Row>
             <p className="px-5 py-3 text-[11px] leading-relaxed text-ink-3">
@@ -147,10 +155,14 @@ function Row({ title, hint, children }: { title: string; hint?: ReactNode; child
   );
 }
 
-function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+function Toggle({ checked, onChange, label, disabled }: {
+  checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean;
+}) {
   return (
-    <button role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
-      className={cn("relative h-5 w-9 rounded-full transition-colors", checked ? "bg-accent" : "bg-active ring-1 ring-inset ring-line-strong")}>
+    <button role="switch" aria-checked={checked} aria-label={label} disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cn("relative h-5 w-9 rounded-full transition-colors disabled:pointer-events-none disabled:opacity-50",
+        checked ? "bg-accent" : "bg-active ring-1 ring-inset ring-line-strong")}>
       <span className={cn("absolute top-0.5 size-4 rounded-full bg-white shadow transition-[left]", checked ? "left-[18px]" : "left-0.5")} />
     </button>
   );

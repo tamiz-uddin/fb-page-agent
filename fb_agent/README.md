@@ -129,6 +129,8 @@ cd ../fb_agent && .venv/bin/uvicorn app:app --port 8000
 
 For front-end work, run `npm run dev` in `web/`. It proxies `/api` to port 8000. Set `COOKIE_SECURE=false` in `.env` when you sign in over plain `http://`.
 
+Local runs need no proxy-header flags: uvicorn sees the real peer address, which is what the login lockout keys on. Behind a reverse proxy, only trust `X-Forwarded-For` from that proxy (never `--forwarded-allow-ips='*'`) and have the proxy overwrite the header — see `DEPLOY.md`. Set `AGENT_TIMEZONE` (default `Asia/Dhaka`) in `.env` for the timezone times are shown/reasoned about in.
+
 To deploy to a VPS with HTTPS, see [DEPLOY.md](../DEPLOY.md).
 
 ## Tests

@@ -7,5 +7,9 @@
 	reverse_proxy app:8000 {
 		# Send live-stream (SSE) frames straight away instead of buffering them
 		flush_interval -1
+		# Overwrite, never append to, any X-Forwarded-For the client sent:
+		# the app keys its login lockout on this address, so it must be the
+		# real peer Caddy saw, not a value the client chose.
+		header_up X-Forwarded-For {remote_host}
 	}
 }

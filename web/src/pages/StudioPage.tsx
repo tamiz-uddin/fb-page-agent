@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/app/EventList";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input, Label, Textarea } from "@/components/ui/input";
-import { Alert, Empty, Skeleton } from "@/components/ui/misc";
+import { Alert, Empty, QueryError, Skeleton } from "@/components/ui/misc";
 import { api, type Post, type PostStatus } from "@/lib/api";
 import { fullTime, timeAgo } from "@/lib/format";
 import { healthQuery, keys } from "@/lib/queries";
@@ -50,6 +50,14 @@ export function StudioPage() {
       <PageHeader title="Studio" subtitle="Page posts written in your voice. Nothing is published until you approve it."
         right={<Button variant="primary" icon={<SquarePen />} onClick={() => { setSeed(null); setEditing("new"); }}>New post</Button>} />
       <div className="space-y-6 px-4 lg:px-8">
+        {health.isError && (
+          <QueryError title="Couldn't check publishing permission" error={health.error}
+            retrying={health.isFetching} onRetry={() => health.refetch()} />
+        )}
+        {posts.isError && (
+          <QueryError title="Couldn't load posts" error={posts.error}
+            retrying={posts.isFetching} onRetry={() => posts.refetch()} />
+        )}
         {cannotPublish && (
           <Alert tone="warning">
             <strong>Publishing is not allowed yet.</strong> The Page token lacks the <code>pages_manage_posts</code> permission.
@@ -60,9 +68,9 @@ export function StudioPage() {
         <Writer onUse={(text, brief) => { setSeed({ text, brief }); setEditing("new"); }} />
         {editing && <Editor key={editing === "new" ? `new-${seed?.text ?? ""}` : editing.id}
           post={editing === "new" ? null : editing} seed={seed} onClose={() => setEditing(null)} />}
-        {posts.isLoading ? <Skeleton className="h-40 w-full" /> : !posts.data?.length ? (
+        {posts.isLoading ? <Skeleton className="h-40 w-full" /> : !posts.data?.length ? (posts.isError ? null : (
           <Card><Empty icon={<SquarePen />} title="No posts yet" hint="Describe a post above and pick the draft you like." /></Card>
-        ) : GROUPS.map((g) => {
+        )) : GROUPS.map((g) => {
           const items = posts.data.filter((p) => g.status.includes(p.status));
           if (!items.length) return null;
           return (
@@ -100,7 +108,7 @@ function Writer({ onUse }: { onUse: (text: string, brief: string) => void }) {
             {gen.data.drafts.map((d, i) => (
               <div key={i} className="flex flex-col rounded-xl border border-line bg-panel-2/50 p-4">
                 <p className="flex-1 whitespace-pre-wrap text-sm">{d}</p>
-                <Button size="sm" className="mt-3 self-start" onClick={() => onUse(d, brief)}>Use this</Button>
+                <Button size="sm" className="mt-3 self-start" disabled={gen.isPending} onClick={() => onUse(d, brief)}>Use this</Button>
               </div>
             ))}
           </div>
@@ -115,23 +123,45 @@ function Editor({ post, seed, onClose }: { post: Post | null; seed: { text: stri
   const [text, setText] = useState(post?.text ?? seed?.text ?? "");
   const [link, setLink] = useState(post?.link ?? "");
   const [when, setWhen] = useState(toLocalInput(post?.scheduled_at ?? null));
+  const [confirmPending, setConfirmPending] = useState<boolean | null>(null);
+  const changed = !post || text.trim() !== post.text || link.trim() !== (post.link ?? "")
+    || fromLocalInput(when) !== post.scheduled_at;
   const save = useMutation({
     mutationFn: async (submit: boolean) => {
       const body = { text: text.trim(), link: link.trim(), scheduled_at: fromLocalInput(when), brief: seed?.brief };
+      if (post?.status === "pending" && changed) {
+        // Editing a post that is awaiting approval must not leave it pending with the
+        // Telegram approver looking at the old text: pull it back to drafts first
+        // (existing unschedule endpoint), then save, then optionally re-submit so a
+        // fresh approval message with the new text is sent.
+        await api.unschedulePost(post.id);
+      }
       const saved = post ? await api.updatePost(post.id, body) : await api.createPost(body);
       return submit ? api.submitPost(saved.id) : saved;
     },
     onSuccess: (p) => {
       qc.invalidateQueries({ queryKey: keys.posts });
-      toast.success(p.status === "pending" ? "Sent for approval" : "Draft saved");
+      setConfirmPending(null);
+      toast.success(p.status === "pending" ? "Sent for approval" : "Draft saved",
+        post?.status === "pending" && p.status !== "pending"
+          ? { description: "Moved back to drafts — send it for approval again when ready." } : undefined);
       onClose();
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => { setConfirmPending(null); toast.error(e.message); },
   });
+  const startSave = (submit: boolean) => {
+    if (save.isPending || !text.trim() || (post && !changed && !submit)) return;
+    if (post?.status === "pending") setConfirmPending(submit);
+    else save.mutate(submit);
+  };
   return (
     <Card className="border-accent/40">
       <CardHeader title={post ? `Edit post P${post.id}` : "New post"}
-        subtitle={post?.status === "scheduled" ? "Saving moves it back to drafts; approve it again afterwards." : undefined} />
+        subtitle={post?.status === "scheduled"
+          ? "Saving moves it back to drafts; approve it again afterwards."
+          : post?.status === "pending"
+            ? "Waiting for approval on Telegram. Saving changes moves it back to drafts so the old text cannot be approved; send it for approval again afterwards."
+            : undefined} />
       <div className="grid gap-4 p-5 md:grid-cols-[minmax(0,1fr)_16rem]">
         <div className="space-y-1.5">
           <Label htmlFor="post-text">Post</Label>
@@ -150,11 +180,23 @@ function Editor({ post, seed, onClose }: { post: Post | null; seed: { text: stri
         </div>
       </div>
       <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">
-        <Button onClick={onClose}>Cancel</Button>
-        <Button disabled={!text.trim()} loading={save.isPending && save.variables === false} onClick={() => save.mutate(false)}>Save draft</Button>
-        <Button variant="primary" icon={<Send />} disabled={!text.trim()} loading={save.isPending && save.variables === true}
-          onClick={() => save.mutate(true)}>Send for approval</Button>
+        <Button disabled={save.isPending} onClick={onClose}>Cancel</Button>
+        <Button disabled={!text.trim() || save.isPending || (!!post && !changed)}
+          loading={save.isPending && save.variables === false} onClick={() => startSave(false)}>Save draft</Button>
+        <Button variant="primary" icon={<Send />}
+          disabled={!text.trim() || save.isPending || (!!post && !changed && post.status === "pending")}
+          loading={save.isPending && save.variables === true}
+          onClick={() => startSave(true)}>Send for approval</Button>
       </div>
+      <ConfirmDialog open={confirmPending !== null} onOpenChange={(o) => !o && setConfirmPending(null)}
+        danger={false}
+        title="This post is waiting for approval"
+        description={confirmPending
+          ? "Saving pulls it back to drafts, applies your changes, then sends a fresh approval request with the new text. The old Telegram message still shows the previous text."
+          : "Saving pulls it back to drafts and applies your changes. It will not be published until you send it for approval again. The old Telegram message still shows the previous text."}
+        action={confirmPending ? "Save and re-send for approval" : "Save as draft"}
+        loading={save.isPending}
+        onConfirm={() => confirmPending !== null && save.mutate(confirmPending)} />
     </Card>
   );
 }
@@ -197,19 +239,25 @@ function PostRow({ post, onEdit }: { post: Post; onEdit: () => void }) {
       </div>
       <div className="flex shrink-0 flex-wrap gap-2">
         {(post.status === "pending" || post.status === "draft" || post.status === "failed") && (
-          <Button size="sm" variant="primary" icon={<Check />} onClick={() => setConfirm("approve")}>
+          <Button size="sm" variant="primary" icon={<Check />} disabled={run.isPending}
+            loading={run.isPending && run.variables === "approve"} onClick={() => setConfirm("approve")}>
             {publishesNow ? "Approve and publish" : "Approve"}
           </Button>
         )}
         {(post.status === "draft" || post.status === "failed") && (
-          <Button size="sm" icon={<Send />} loading={run.isPending && run.variables === "submit"} onClick={() => run.mutate("submit")}>To Telegram</Button>
+          <Button size="sm" icon={<Send />} loading={run.isPending && run.variables === "submit"}
+            disabled={run.isPending} onClick={() => run.mutate("submit")}>To Telegram</Button>
         )}
         {(post.status === "scheduled" || post.status === "pending") && (
-          <Button size="sm" icon={<Undo2 />} loading={run.isPending && run.variables === "unschedule"} onClick={() => run.mutate("unschedule")}>Back to drafts</Button>
+          <Button size="sm" icon={<Undo2 />} loading={run.isPending && run.variables === "unschedule"}
+            disabled={run.isPending} onClick={() => run.mutate("unschedule")}>Back to drafts</Button>
         )}
-        {post.status !== "published" && post.status !== "publishing" && <Button size="sm" onClick={onEdit}>Edit</Button>}
+        {post.status !== "published" && post.status !== "publishing" && (
+          <Button size="sm" disabled={run.isPending} onClick={onEdit}>Edit</Button>
+        )}
         {post.status !== "publishing" && (
-          <Button size="sm" variant="ghost" aria-label="Remove from studio" icon={<Trash2 />} onClick={() => setConfirm("delete")} />
+          <Button size="sm" variant="ghost" aria-label="Remove from studio" icon={<Trash2 />}
+            disabled={run.isPending} onClick={() => setConfirm("delete")} />
         )}
       </div>
       <ConfirmDialog open={confirm !== null} onOpenChange={(o) => !o && setConfirm(null)}
@@ -220,7 +268,7 @@ function PostRow({ post, onEdit }: { post: Post; onEdit: () => void }) {
           : publishesNow ? "It goes live on your Facebook Page straight away, visible to the public."
             : `It will be published on ${fullTime(post.scheduled_at!)} while the server is running.`}
         action={confirm === "delete" ? "Remove" : publishesNow ? "Publish now" : "Approve"}
-        loading={run.isPending} onConfirm={() => confirm && run.mutate(confirm)} />
+        loading={run.isPending} onConfirm={() => { if (confirm && !run.isPending) run.mutate(confirm); }} />
     </li>
   );
 }

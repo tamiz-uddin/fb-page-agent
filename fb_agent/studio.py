@@ -45,17 +45,23 @@ def generate(brief: str, n: int = 3) -> list[str]:
 
 
 def _publish(post: dict) -> dict:
+    """Publish a post already claimed as 'publishing' (persisted before this call,
+    so a double-click or a second loop cannot publish it twice)."""
     try:
         post_id = fb_client.publish_post(post["text"], post.get("link"))
     except Exception as exc:
         from app import graph_error_text
 
-        updated = db.update_post(post["id"], status=db.POST_FAILED, error=graph_error_text(exc))
-        log.error("Publishing post %s failed: %s", post["id"], updated["error"])
+        updated = db.update_post_if(post["id"], (db.POST_PUBLISHING,),
+                                    status=db.POST_FAILED, error=graph_error_text(exc))
+        log.error("Publishing post %s failed: %s", post["id"], graph_error_text(exc))
     else:
-        updated = db.update_post(post["id"], status=db.POST_PUBLISHED, published_at=time.time(),
-                                 fb_post_id=post_id, error=None)
+        updated = db.update_post_if(post["id"], (db.POST_PUBLISHING,), status=db.POST_PUBLISHED,
+                                    published_at=time.time(), fb_post_id=post_id, error=None)
         log.info("Published post %s", post["id"])
+    if updated is None:  # recovered/changed while publishing: do not overwrite that state
+        updated = db.get_post(post["id"]) or post
+        log.warning("Post %s changed while publishing; leaving it as %s", post["id"], updated.get("status"))
     bus.publish("post", updated)
     _tell_owner(updated)
     return updated
@@ -77,22 +83,40 @@ def _tell_owner(post: dict) -> None:
         pass
 
 
+APPROVABLE = (db.POST_DRAFT, db.POST_PENDING, db.POST_FAILED)
+
+
 def approve(post_id: int) -> dict:
-    """Owner approval: schedule for later, or publish now if no future time is set."""
+    """Owner approval: schedule for later, or publish now if no future time is set.
+
+    The post is claimed atomically first ('scheduled' or 'publishing' is
+    persisted before any external call), so concurrent approvals — a
+    double-click, dashboard + Telegram — publish at most once; the loser
+    gets ValueError.
+    """
     post = db.get_post(post_id)
     if not post:
         raise LookupError("Post not found")
-    if post["status"] not in (db.POST_DRAFT, db.POST_PENDING, db.POST_FAILED):
+    if post["status"] not in APPROVABLE:
         raise ValueError(f"A {post['status']} post cannot be approved")
     if post.get("scheduled_at") and post["scheduled_at"] > time.time() + 30:
-        updated = db.update_post(post_id, status=db.POST_SCHEDULED, error=None)
+        updated = db.update_post_if(post_id, APPROVABLE, status=db.POST_SCHEDULED, error=None)
+        if updated is None:
+            raise ValueError("This post was just approved or changed")
         bus.publish("post", updated)
         return updated
-    return _publish({**post, "status": "publishing"})
+    claimed = db.update_post_if(post_id, APPROVABLE, status=db.POST_PUBLISHING, error=None)
+    if claimed is None:
+        raise ValueError("This post was just approved or changed")
+    bus.publish("post", claimed)
+    return _publish(claimed)
 
 
 def submit_for_approval(post_id: int) -> dict:
-    updated = db.update_post(post_id, status=db.POST_PENDING)
+    updated = db.update_post_if(post_id, (db.POST_DRAFT, db.POST_FAILED), status=db.POST_PENDING)
+    if updated is None:
+        post = db.get_post(post_id)
+        raise ValueError(f"A {post['status'] if post else 'missing'} post cannot be sent for approval")
     bus.publish("post", updated)
     import telegram_bot
 

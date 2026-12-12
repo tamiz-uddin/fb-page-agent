@@ -48,7 +48,7 @@ def _encrypt(value: str, purpose: bytes = b"totp") -> str:
 def _decrypt(value: str, purpose: bytes = b"totp") -> str | None:
     try:
         return _fernet(purpose).decrypt(value.encode()).decode()
-    except InvalidToken:
+    except (InvalidToken, ValueError, TypeError, UnicodeError):
         return None
 
 
@@ -73,8 +73,16 @@ def enabled() -> bool:
     return bool(db.get_setting(_K_SECRET))
 
 
+def _stored_codes() -> list[str]:
+    try:
+        stored = json.loads(db.get_setting(_K_CODES, "[]") or "[]")
+    except ValueError:
+        return []
+    return [c for c in stored if isinstance(c, str)] if isinstance(stored, list) else []
+
+
 def recovery_codes_left() -> int:
-    return len(json.loads(db.get_setting(_K_CODES, "[]")))
+    return len(_stored_codes())
 
 
 def _new_recovery_codes() -> list[str]:
@@ -115,14 +123,16 @@ def regenerate_recovery_codes() -> list[str]:
 def _check_totp(secret: str, code: str) -> bool:
     global _last_step
     code = _normalise(code)
-    if not (len(code) == 6 and code.isdigit()):
+    # ASCII digits only: str.isdigit() also accepts e.g. Arabic-Indic digits,
+    # and compare_digest on non-ASCII str raises instead of not matching.
+    if not (len(code) == 6 and code.isascii() and code.isdigit()):
         return False
     totp = pyotp.TOTP(secret)
     now = time.time()
     with _lock:
         for offset in (-1, 0, 1):  # allow 30 s of clock drift either way
             step = int(now // totp.interval) + offset
-            if hmac.compare_digest(totp.at(step * totp.interval), code):
+            if hmac.compare_digest(totp.at(step * totp.interval).encode(), code.encode()):
                 if _last_step is not None and step <= _last_step:
                     return False  # replay of a code already used
                 _last_step = step
@@ -139,9 +149,9 @@ def verify(code: str) -> bool:
     if secret and _check_totp(secret, code):
         return True
     with _lock:
-        hashes_left = json.loads(db.get_setting(_K_CODES, "[]"))
+        hashes_left = _stored_codes()
         h = _hash_code(code)
-        match = next((x for x in hashes_left if hmac.compare_digest(x, h)), None)
+        match = next((x for x in hashes_left if hmac.compare_digest(x.encode(), h.encode())), None)
         if match is None:
             return False
         hashes_left.remove(match)

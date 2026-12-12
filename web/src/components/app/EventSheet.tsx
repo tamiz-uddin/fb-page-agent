@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CloseButton, Dialog, DialogDescription, SheetContent } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/input";
-import { Alert, Avatar, Kbd, Skeleton } from "@/components/ui/misc";
+import { Alert, Avatar, Kbd, QueryError, Skeleton } from "@/components/ui/misc";
 import { api, ApiError, avatarUrl, type AgentEvent } from "@/lib/api";
 import { formatMs, fullTime, timeAgo, useNow } from "@/lib/format";
 import { useLive } from "@/lib/live";
@@ -40,13 +40,21 @@ function EventBody({ eventId }: { eventId: number }) {
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
-    if (detail.data) setDraft(detail.data.event.reply ?? "");
+    if (detail.data) {
+      // A follow_up's reply is the holding reply that already went out; never prefill it
+      // as if it were a draft to approve. The follow-up itself starts empty.
+      setDraft(detail.data.event.status === "follow_up" ? "" : detail.data.event.reply ?? "");
+    }
   }, [detail.data?.event.id]);
 
-  if (detail.isError) {
+  if (detail.isError && !ev) {
     return (
       <div className="p-6">
-        <Alert icon={<TriangleAlert />}>{detail.error instanceof ApiError && detail.error.status === 404 ? "This conversation no longer exists. It may have been deleted by the retention policy." : detail.error.message}</Alert>
+        <QueryError title="Couldn't load this conversation" retrying={detail.isFetching}
+          onRetry={() => detail.refetch()}
+          error={detail.error instanceof ApiError && detail.error.status === 404
+            ? new Error("This conversation no longer exists. It may have been deleted by the retention policy.")
+            : detail.error} />
       </div>
     );
   }
@@ -60,11 +68,13 @@ function EventBody({ eventId }: { eventId: number }) {
     );
   }
 
-  async function run(name: string, fn: () => Promise<AgentEvent>, success: string) {
+  async function run(name: string, fn: () => Promise<AgentEvent>, success: string, after?: () => void) {
+    if (busy) return;
     setBusy(name);
     try {
       upsert(await fn());
       toast.success(success);
+      after?.();
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Something went wrong");
     } finally {
@@ -74,14 +84,25 @@ function EventBody({ eventId }: { eventId: number }) {
 
   const name = senderName(ev);
   const done = ["sent", "hidden", "resolved"].includes(ev.status);
-  const canApprove = !done && (ev.action === "reply" || ev.action === "hide") && ev.status !== "thinking";
+  const isFollowUp = ev.status === "follow_up";
+  // sending/merged: the backend 409s any further action on this event.
+  const inFlight = ev.status === "sending" || ev.status === "merged";
+  // follow_up already had its holding reply sent, so there is nothing to approve:
+  // the owner writes a new follow-up, sent via POST /events/{id}/reply.
+  // Instagram comments cannot be hidden, so a proposed hide there is not approvable either.
+  const canApprove = !done && !isFollowUp && !inFlight && ev.status !== "thinking"
+    && (ev.action === "reply" || (ev.action === "hide" && ev.platform !== "instagram"));
+  const canHide = ev.channel === "comment" && ev.platform !== "instagram";
   const outsideWindow = ev.channel === "dm" && now / 1000 - ev.created_at > MESSAGING_WINDOW_S;
   const draftChanged = draft.trim() !== (ev.reply ?? "").trim();
   const history = [...(detail.data?.history ?? [])].reverse().slice(-8);
 
   const send = () => {
     if (canApprove && !draftChanged) run("approve", () => api.approve(ev.id), ev.action === "hide" ? "Comment hidden" : "Reply sent");
-    else if (draft.trim()) run("reply", () => api.reply(ev.id, draft.trim()), "Reply sent");
+    else if (draft.trim()) {
+      run("reply", () => api.reply(ev.id, draft.trim()), isFollowUp ? "Follow-up sent" : "Reply sent",
+        () => setDraft(""));
+    }
   };
 
   return (
@@ -106,6 +127,10 @@ function EventBody({ eventId }: { eventId: number }) {
       </header>
 
       <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">
+        {detail.isError && (
+          <QueryError title="Couldn't refresh this conversation" error={detail.error}
+            retrying={detail.isFetching} onRetry={() => detail.refetch()} />
+        )}
         <section aria-label="Conversation" className="space-y-3">
           {history.map((h) => <Exchange key={h.id} ev={h} now={now} faded />)}
           {history.length > 0 && (
@@ -160,7 +185,16 @@ function EventBody({ eventId }: { eventId: number }) {
         )}
       </div>
 
-      {!done && (
+      {!done && inFlight && (
+        <footer className="border-t border-line bg-panel p-4">
+          <p className="text-sm text-ink-3">
+            {ev.status === "sending"
+              ? "This reply is being sent…"
+              : "This message was answered together with a later one. Reply from that message instead."}
+          </p>
+        </footer>
+      )}
+      {!done && !inFlight && (
         <footer className="border-t border-line bg-panel p-4">
           <div className="rounded-xl border border-line bg-panel-2/40 focus-within:border-accent focus-within:ring-3 focus-within:ring-ring/30">
             <Textarea
@@ -169,8 +203,10 @@ function EventBody({ eventId }: { eventId: number }) {
               onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); send(); } }}
               rows={3}
               maxLength={2000}
-              aria-label={ev.channel === "comment" ? "Public reply" : "Reply"}
-              placeholder={ev.channel === "comment" ? "Write a public reply — everyone can see it…" : "Write a reply…"}
+              aria-label={isFollowUp ? "Follow-up" : ev.channel === "comment" ? "Public reply" : "Reply"}
+              placeholder={isFollowUp
+                ? "Write the follow-up you promised…"
+                : ev.channel === "comment" ? "Write a public reply — everyone can see it…" : "Write a reply…"}
               className="border-0 bg-transparent shadow-none focus-visible:ring-0"
             />
             <div className="flex items-center justify-between gap-2 px-3 pb-2 text-[11px] text-ink-3">
@@ -183,21 +219,23 @@ function EventBody({ eventId }: { eventId: number }) {
             </div>
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-            <Button variant="ghost" size="sm" loading={busy === "resolve"} icon={<CheckCheck />}
+            <Button variant="ghost" size="sm" loading={busy === "resolve"} disabled={busy !== null} icon={<CheckCheck />}
               onClick={() => run("resolve", () => api.resolve(ev.id), "Marked resolved")}>
               Mark resolved
             </Button>
-            {ev.channel === "comment" && (
-              <Button variant="danger" size="sm" loading={busy === "hide"} icon={<EyeOff />}
+            {canHide && (
+              <Button variant="danger" size="sm" loading={busy === "hide"} disabled={busy !== null} icon={<EyeOff />}
                 onClick={() => run("hide", () => api.hide(ev.id), "Comment hidden")}>
                 Hide comment
               </Button>
             )}
             <Button variant="primary" size="sm" icon={<Send />}
               loading={busy === "approve" || busy === "reply"}
-              disabled={!(canApprove && !draftChanged) && !draft.trim()}
+              disabled={busy !== null || (!(canApprove && !draftChanged) && !draft.trim())}
               onClick={send}>
-              {canApprove && !draftChanged ? (ev.action === "hide" ? "Approve hide" : "Approve & send") : "Send reply"}
+              {canApprove && !draftChanged
+                ? (ev.action === "hide" ? "Approve hide" : "Approve & send")
+                : isFollowUp ? "Send follow-up" : "Send reply"}
             </Button>
           </div>
         </footer>
@@ -207,13 +245,16 @@ function EventBody({ eventId }: { eventId: number }) {
 }
 
 function Exchange({ ev, now, faded }: { ev: AgentEvent; now: number; faded?: boolean }) {
-  const replied = ev.reply && (ev.status === "sent" || (!faded && ev.action === "reply"));
+  const sentLike = ev.status === "sent" || ev.status === "follow_up";
+  const replied = ev.reply && (sentLike || (!faded && ev.action === "reply"));
   return (
     <div className={cn("space-y-2", faded && "opacity-70")}>
       <Bubble side="left" meta={timeAgo(ev.created_at, now)}>{ev.text}</Bubble>
       {replied && (
-        <Bubble side="right" tone={ev.status === "sent" ? "sent" : "draft"}
-          meta={ev.status === "sent" ? `Sent by ${ev.handled_by ?? "agent"}` : "Proposed reply, not sent"}>
+        <Bubble side="right" tone={sentLike ? "sent" : "draft"}
+          meta={ev.status === "follow_up"
+            ? "Holding reply sent — your follow-up is still needed"
+            : ev.status === "sent" ? `Sent by ${ev.handled_by ?? "agent"}` : "Proposed reply, not sent"}>
           {ev.reply}
         </Bubble>
       )}

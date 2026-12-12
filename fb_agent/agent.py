@@ -263,6 +263,12 @@ def _user_content(channel: str, text: str, platform: str = "facebook") -> str:
     return f"Channel: {where}\n<incoming_text>\n{text}\n</incoming_text>"
 
 
+def hide_supported(platform: str, channel: str) -> bool:
+    """Whether hiding is possible here (mirrors connectors.base.hide_supported;
+    kept local so importing the decision step does not pull in the connectors)."""
+    return channel == "comment" and platform == "facebook"
+
+
 def decide(channel: Literal["dm", "comment"], text: str, platform: str = "facebook", context: str = "",
            scope: str = "conversation") -> Decision:
     """context: extra prompt sections (voice, examples, memory, conversation), already formatted.
@@ -275,10 +281,18 @@ def decide(channel: Literal["dm", "comment"], text: str, platform: str = "facebo
     else:
         decision = _decide_anthropic(cfg, system, content)
 
-    if channel == "dm" and decision.action == "hide":
-        decision = _escalate("Direct messages cannot be hidden.")
+    if decision.action == "hide" and not hide_supported(platform, channel):
+        # Platform capability, not a send failure: Instagram comments cannot be
+        # hidden through the API (and DMs never can), so hand it to the owner
+        # instead of erroring — repeated errors would trip the circuit breaker.
+        why = ("Instagram comments cannot be hidden through the API; please hide it in the Instagram app."
+               if platform == "instagram" else "Direct messages cannot be hidden.")
+        decision = decision.model_copy(update={"action": "escalate", "reply": "", "reason": why,
+                                               "confidence": "low", "follow_up": False})
     if decision.action == "reply" and not decision.reply.strip():
-        decision = _escalate("Model chose reply but gave no text.")
+        decision = decision.model_copy(update={"action": "escalate", "reply": "",
+                                               "reason": "Model chose reply but gave no text.",
+                                               "confidence": "low", "follow_up": False})
     if decision.action != "reply" and decision.follow_up:
         decision = decision.model_copy(update={"follow_up": False})
     return decision
@@ -287,8 +301,11 @@ def decide(channel: Literal["dm", "comment"], text: str, platform: str = "facebo
 def _decide_anthropic(cfg, system: str, content: str) -> Decision:
     import anthropic
 
+    client = ai_provider.anthropic_client(cfg)
+    if max_retries is not None and hasattr(client, "with_options"):
+        client = client.with_options(max_retries=max_retries)
     try:
-        response = ai_provider.anthropic_client(cfg).beta.messages.parse(
+        response = client.beta.messages.parse(
             model=cfg.model,
             max_tokens=2000,
             system=system,
@@ -367,16 +384,25 @@ class LLMError(RuntimeError):
     pass
 
 
-def ask_json(system: str, content: str, schema: type[BaseModel], max_tokens: int = 2000) -> BaseModel:
-    """One structured LLM call for background tasks. Raises LLMError instead of escalating."""
+def ask_json(system: str, content: str, schema: type[BaseModel], max_tokens: int = 2000,
+             max_retries: int | None = None) -> BaseModel:
+    """One structured LLM call for background tasks. Raises LLMError instead of escalating.
+
+    max_retries=0 disables the SDK's own retries (the default is 2, so one call
+    can become three) — used where a person is waiting on a GET, e.g. proactive
+    suggestions.
+    """
     cfg = ai_provider.current()
     if cfg.openai_compatible:
         import openai
 
         kwargs = {"response_format": {"type": "json_object"}} if cfg.json_mode else {}
         shape = json.dumps(schema.model_json_schema())
+        client = ai_provider.openai_client(cfg)
+        if max_retries is not None and hasattr(client, "with_options"):
+            client = client.with_options(max_retries=max_retries)
         try:
-            response = ai_provider.openai_client(cfg).chat.completions.create(
+            response = client.chat.completions.create(
                 model=cfg.model,
                 messages=[
                     {"role": "system", "content": f"{system}\n\nRespond with only a JSON object matching this "

@@ -1,5 +1,7 @@
+import { RefreshCw, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { initials } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -49,6 +51,27 @@ export function Alert({ tone = "critical", icon, children, className }: {
       className={cn("flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed [&_svg]:mt-px [&_svg]:size-4 [&_svg]:shrink-0", tones[tone], className)}>
       {icon}
       <div className="min-w-0 flex-1 text-ink-2 [&_strong]:font-medium [&_strong]:text-ink">{children}</div>
+    </div>
+  );
+}
+
+/** A failed query, shown instead of an empty state or an endless skeleton. */
+export function QueryError({ error, onRetry, retrying, title = "Couldn't load this", className }: {
+  error: unknown; onRetry?: () => unknown; retrying?: boolean; title?: string; className?: string;
+}) {
+  const message = error instanceof Error ? error.message : "Something went wrong";
+  return (
+    <div role="alert" className={cn(
+      "flex flex-wrap items-center gap-3 rounded-lg border border-critical/30 bg-critical/8 px-3.5 py-2.5 text-xs leading-relaxed",
+      className)}>
+      <TriangleAlert className="size-4 shrink-0 text-critical" aria-hidden />
+      <p className="min-w-0 flex-1 text-ink-2">
+        <strong className="font-medium text-ink">{title}.</strong> {message}
+      </p>
+      {onRetry && (
+        <Button size="sm" variant="secondary" icon={<RefreshCw />} loading={retrying}
+          onClick={() => void onRetry()}>Retry</Button>
+      )}
     </div>
   );
 }

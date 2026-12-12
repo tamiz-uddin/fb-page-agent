@@ -49,6 +49,11 @@ export interface EventFilter {
 export const ATTENTION = ["escalated", "draft", "error", "follow_up"] as const;
 
 export const statsQuery = queryOptions({ queryKey: keys.stats, queryFn: api.stats, refetchInterval: 60_000 });
+// GET /proactive can generate suggestions with an LLM call, so never auto-retry it:
+// the default retry policy would fire up to three generations for one failure.
+export const proactiveQuery = queryOptions({
+  queryKey: keys.proactive, queryFn: api.proactive, refetchInterval: 300_000, retry: false,
+});
 export const settingsQuery = queryOptions({ queryKey: keys.settings, queryFn: api.settings });
 export const healthQuery = queryOptions({ queryKey: keys.health, queryFn: () => api.health(), staleTime: 60_000 });
 export const knowledgeQuery = queryOptions({ queryKey: keys.knowledge, queryFn: api.knowledge, staleTime: Infinity });

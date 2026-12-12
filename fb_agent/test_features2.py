@@ -132,7 +132,7 @@ def test_instagram_parse():
     conn = InstagramConnector()
     payload = {"object": "instagram", "entry": [{
         "messaging": [{"sender": {"id": "u1"}, "message": {"mid": "m1", "text": "hi from ig"}}],
-        "changes": [{"field": "comments", "value": {"id": "c1", "media_id": "media1", "text": "nice!",
+        "changes": [{"field": "comments", "value": {"id": "c1", "media": {"id": "media1"}, "text": "nice!",
                                                     "from": {"id": "u2", "username": "bob"}}}],
     }]}
     items = conn.parse(payload)

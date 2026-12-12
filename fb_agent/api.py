@@ -52,7 +52,7 @@ def login(body: LoginBody, request: Request) -> dict:
     ip = auth.client_ip(request)
     if auth.too_many_failures(ip):
         raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
-    user_ok = auth.hmac.compare_digest(body.username, settings.admin_username)
+    user_ok = auth.constant_time_equals(body.username, settings.admin_username)
     pw_ok = auth.verify_password(body.password, settings.admin_password_hash)
     if not (user_ok and pw_ok):
         auth.record_failure(ip)
@@ -191,6 +191,7 @@ class SendBody(BaseModel):
 
 async def _act(ev: dict, action: str, text: str, user: str) -> dict:
     from app import AlreadySent, act, graph_error_text
+    from connectors import UnsupportedAction
 
     if ev["status"] in (db.SENDING, db.MERGED):
         raise HTTPException(status_code=409, detail="This reply is being sent, or was answered together with a later message")
@@ -198,8 +199,14 @@ async def _act(ev: dict, action: str, text: str, user: str) -> dict:
         return await run_in_threadpool(act, ev, action, text, user)
     except AlreadySent as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+    except UnsupportedAction as exc:
+        # e.g. hiding an Instagram comment: a clear 400, not a misleading 502.
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Facebook rejected it: {graph_error_text(exc)}")
+        platform = (ev.get("platform") or "facebook").capitalize()
+        raise HTTPException(status_code=502, detail=f"{platform} rejected it: {graph_error_text(exc)}")
 
 
 @router.post("/events/{event_id}/approve")
@@ -208,14 +215,25 @@ async def approve(event_id: int, user: str = User) -> dict:
     ev = _event_or_404(event_id)
     if ev["action"] not in ("reply", "hide"):
         raise HTTPException(status_code=400, detail="The agent proposed nothing to approve")
-    if ev["status"] in (db.SENT, db.HIDDEN, db.FOLLOW_UP):
+    if ev["status"] == db.FOLLOW_UP:
+        # The holding reply already went out; there is nothing to approve.
+        # The working path is POST /events/{id}/reply with the follow-up text.
+        raise HTTPException(status_code=409,
+                            detail="The holding reply was already sent. Write your follow-up and send it as a reply.")
+    if ev["status"] in (db.SENT, db.HIDDEN, db.RESOLVED, db.IGNORED, db.MERGED, db.SENDING, db.THINKING):
         raise HTTPException(status_code=409, detail="Already done")
     return await _act(ev, ev["action"], ev["reply"] or "", user)
 
 
 @router.post("/events/{event_id}/reply")
 async def reply(event_id: int, body: SendBody, user: str = User) -> dict:
-    """Send a reply written (or edited) by the admin."""
+    """Send a reply written (or edited) by the admin.
+
+    On a finished event (sent/resolved/follow_up/...) this sends a new
+    outgoing message; the original row and its history are preserved.
+    """
+    if not body.text.strip():
+        raise HTTPException(status_code=400, detail="Write the reply text first")
     return await _act(_event_or_404(event_id), "reply", body.text.strip(), user)
 
 
@@ -235,13 +253,20 @@ async def hide(event_id: int, user: str = User) -> dict:
     ev = _event_or_404(event_id)
     if ev["channel"] != "comment":
         raise HTTPException(status_code=400, detail="Only comments can be hidden")
+    if ev["platform"] == "instagram":
+        raise HTTPException(status_code=400,
+                            detail="Instagram comments cannot be hidden through the API; hide it in the Instagram app.")
     return await _act(ev, "hide", "", user)
 
 
 @router.post("/events/{event_id}/resolve")
 def resolve(event_id: int, user: str = User) -> dict:
-    _event_or_404(event_id)
-    updated = db.update_event(event_id, status=db.RESOLVED, handled_by=user)
+    ev = _event_or_404(event_id)
+    if ev["status"] in (db.SENDING, db.MERGED, db.THINKING):
+        raise HTTPException(status_code=409, detail="This is being handled right now")
+    updated = db.update_event_if(event_id, (ev["status"],), status=db.RESOLVED, handled_by=user, send_at=None)
+    if updated is None:
+        raise HTTPException(status_code=409, detail="This changed just now; refresh and try again")
     bus.publish("event", updated)
     return updated
 
@@ -292,7 +317,8 @@ def accept_proactive(body: ProactiveAcceptBody, user: str = User) -> dict:
     try:
         ev = proactive.accept(body.contact_id, body.text, user)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from None
+        code = 404 if str(exc) == "Person not found" else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from None
     if not ev:
         raise HTTPException(status_code=500, detail="Could not create the draft")
     return {"event": ev}
@@ -536,6 +562,7 @@ def timing_put(body: TimingBody, _: str = User) -> dict:
         return timing.save(body.model_dump(exclude_none=True))
     except ValueError:
         raise HTTPException(status_code=400, detail="Use 24-hour times like 01:00") from None
+    # Note: sleep hours are in AGENT_TIMEZONE (default Asia/Dhaka); see timing.py.
 
 
 class AIBody(BaseModel):
@@ -759,16 +786,19 @@ def _plan_step_or_404(plan_id: int, step_id: int) -> tuple[dict, dict]:
 @router.post("/plans/{plan_id}/steps/{step_id}/run")
 async def run_plan_step(plan_id: int, step_id: int, body: StepRunBody | None = None, user: str = User) -> dict:
     from app import AlreadySent, act, graph_error_text
+    from connectors import UnsupportedAction
 
     plan, step = _plan_step_or_404(plan_id, step_id)
-    if step["status"] in ("done", "running"):
-        raise HTTPException(status_code=409, detail="This step already ran")
     if plan["status"] == "cancelled":
         raise HTTPException(status_code=409, detail="This plan is cancelled")
     text = (body.text.strip() if body and body.text else step["text"] or "")
-    db.update_plan_step(step_id, status="running")
+    # Claim the step atomically: concurrent runs execute it at most once.
+    if db.update_plan_step_if(step_id, ("pending", "failed", "skipped"), status="running", error=None) is None:
+        raise HTTPException(status_code=409, detail="This step already ran")
     try:
         if step["kind"] == "post":
+            if not text:
+                raise HTTPException(status_code=400, detail="Write the post text first")
             post = db.create_post(brief=plan["goal"][:200], text=text, status=db.POST_DRAFT, created_by=user)
             result = json.dumps({"post_id": post["id"]})
         else:
@@ -776,25 +806,44 @@ async def run_plan_step(plan_id: int, step_id: int, body: StepRunBody | None = N
             if not ev:
                 raise HTTPException(status_code=400, detail="The event this step targets no longer exists")
             if step["kind"] == "resolve":
-                updated = db.update_event(ev["id"], status=db.RESOLVED, handled_by=user)
+                if ev["status"] in (db.SENDING, db.MERGED, db.THINKING):
+                    raise HTTPException(status_code=409, detail="This event is being handled right now")
+                updated = db.update_event_if(ev["id"], (ev["status"],), status=db.RESOLVED,
+                                             handled_by=user, send_at=None)
+                if updated is None:
+                    raise HTTPException(status_code=409, detail="This event changed just now")
                 bus.publish("event", updated)
                 result = json.dumps({"event_id": ev["id"]})
             else:
+                # Recheck the event is still open: a stale step must not
+                # re-reply to (or re-hide) an event handled since planning.
+                # follow_up is open for a reply (the owner's follow-up).
+                open_statuses = (*db.NEEDS_ATTENTION, db.WAITING, db.DRY_RUN)
+                if ev["status"] not in open_statuses:
+                    raise HTTPException(status_code=409,
+                                        detail="This event has already been handled since the plan was made")
                 if step["kind"] == "hide" and ev["channel"] != "comment":
                     raise HTTPException(status_code=400, detail="Only comments can be hidden")
+                if step["kind"] == "hide" and ev["platform"] == "instagram":
+                    raise HTTPException(status_code=400,
+                                        detail="Instagram comments cannot be hidden through the API; "
+                                               "hide it in the Instagram app.")
                 if step["kind"] == "reply" and not text:
                     raise HTTPException(status_code=400, detail="Write the reply text first, or edit the step's draft")
                 updated = await run_in_threadpool(act, ev, step["kind"], text, user)
                 result = json.dumps({"event_id": updated["id"], "status": updated["status"]})
-    except HTTPException:
-        db.update_plan_step(step_id, status="failed", error="invalid step")
+    except HTTPException as exc:
+        db.update_plan_step(step_id, status="failed", error=str(exc.detail)[:300])
         raise
     except AlreadySent as exc:
         db.update_plan_step(step_id, status="failed", error=str(exc))
         raise HTTPException(status_code=409, detail=str(exc)) from None
+    except UnsupportedAction as exc:
+        db.update_plan_step(step_id, status="failed", error=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     except Exception as exc:
         db.update_plan_step(step_id, status="failed", error=graph_error_text(exc))
-        raise HTTPException(status_code=502, detail=f"Facebook rejected it: {graph_error_text(exc)}") from None
+        raise HTTPException(status_code=502, detail=f"Rejected: {graph_error_text(exc)}") from None
     db.update_plan_step(step_id, status="done", result=result)
     plan = planner.refresh_plan_status(plan_id)
     bus.publish("plan", plan)
@@ -803,10 +852,9 @@ async def run_plan_step(plan_id: int, step_id: int, body: StepRunBody | None = N
 
 @router.post("/plans/{plan_id}/steps/{step_id}/skip")
 def skip_plan_step(plan_id: int, step_id: int, _: str = User) -> dict:
-    _, step = _plan_step_or_404(plan_id, step_id)
-    if step["status"] in ("done", "running"):
+    _plan_step_or_404(plan_id, step_id)
+    if db.update_plan_step_if(step_id, ("pending", "failed"), status="skipped") is None:
         raise HTTPException(status_code=409, detail="This step already ran")
-    db.update_plan_step(step_id, status="skipped")
     plan = planner.refresh_plan_status(plan_id)
     bus.publish("plan", plan)
     return {"plan": plan, "step": db.get_plan_step(step_id)}
@@ -1029,7 +1077,7 @@ def _post_or_404(post_id: int) -> dict:
 @router.patch("/posts/{post_id}")
 def update_post(post_id: int, body: PostBody, _: str = User) -> dict:
     post = _post_or_404(post_id)
-    if post["status"] in (db.POST_PUBLISHED, "publishing"):
+    if post["status"] in (db.POST_PUBLISHED, db.POST_PUBLISHING):
         raise HTTPException(status_code=409, detail="Published posts cannot be edited here")
     fields = body.model_dump(exclude_unset=True)
     if "text" in fields and not fields["text"]:
@@ -1037,9 +1085,15 @@ def update_post(post_id: int, body: PostBody, _: str = User) -> dict:
     _check_schedule(fields.get("scheduled_at"))
     if "link" in fields:
         fields["link"] = fields["link"] or None
-    if post["status"] == db.POST_SCHEDULED:
-        fields["status"] = db.POST_DRAFT  # changed after approval: approve again
-    updated = db.update_post(post_id, **fields)
+    if post["status"] in (db.POST_SCHEDULED, db.POST_PENDING):
+        # Changed after approval/submission: back to draft so a stale Telegram
+        # approval button (which only acts on pending posts) cannot publish it.
+        fields["status"] = db.POST_DRAFT
+    # CAS from the status we read: losing a race with the publisher is a 409,
+    # never an edit landing on a post that is being published.
+    updated = db.update_post_if(post_id, (post["status"],), **fields)
+    if updated is None:
+        raise HTTPException(status_code=409, detail="This post changed just now; refresh and try again")
     bus.publish("post", updated)
     return updated
 
@@ -1050,7 +1104,10 @@ def submit_post(post_id: int, _: str = User) -> dict:
     post = _post_or_404(post_id)
     if post["status"] not in (db.POST_DRAFT, db.POST_FAILED):
         raise HTTPException(status_code=409, detail=f"A {post['status']} post cannot be sent for approval")
-    return studio.submit_for_approval(post_id)
+    try:
+        return studio.submit_for_approval(post_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
 @router.post("/posts/{post_id}/approve")
@@ -1067,7 +1124,9 @@ def unschedule_post(post_id: int, _: str = User) -> dict:
     post = _post_or_404(post_id)
     if post["status"] not in (db.POST_SCHEDULED, db.POST_PENDING):
         raise HTTPException(status_code=409, detail="Only scheduled or pending posts can be moved back")
-    updated = db.update_post(post_id, status=db.POST_DRAFT)
+    updated = db.update_post_if(post_id, (db.POST_SCHEDULED, db.POST_PENDING), status=db.POST_DRAFT)
+    if updated is None:
+        raise HTTPException(status_code=409, detail="This post changed just now; refresh and try again")
     bus.publish("post", updated)
     return updated
 
@@ -1076,9 +1135,8 @@ def unschedule_post(post_id: int, _: str = User) -> dict:
 def delete_post(post_id: int, _: str = User) -> dict:
     """Remove a post from the studio. Published posts stay on Facebook."""
     post = _post_or_404(post_id)
-    if post["status"] == "publishing":
+    if post["status"] == db.POST_PUBLISHING or not db.delete_post(post_id):
         raise HTTPException(status_code=409, detail="This post is being published right now")
-    db.delete_post(post_id)
     bus.publish("post", {"id": post_id, "deleted": True})
     return {"ok": True}
 

@@ -50,6 +50,8 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 
 Also set `PUBLIC_URL=https://agent.tamiz.pro` (used in data deletion confirmations).
 
+Set `AGENT_TIMEZONE` to the timezone times should be shown and reasoned about in — for example `AGENT_TIMEZONE=Asia/Dhaka` (the default). A VPS clock is often UTC, and without this the agent's idea of "today", opening hours and follow-up times can be hours off. Use an IANA name (`Asia/Dhaka`, `Europe/London`, ...); an unknown name falls back to `Asia/Dhaka` instead of stopping the server. When deploying with GitHub Actions, put the line in the `ENV_CONTENT` secret (or `ENV_OVERRIDES`). Restart the app after changing it.
+
 Leave `DATABASE_URL`, `DATABASE_PATH` and `KNOWLEDGE_FILE` out of `fb_agent/.env`: Compose connects the app to its PostgreSQL container and keeps the knowledge file in the `/data` volume.
 
 Use a **System User** token in production: in Meta Business settings, go to Users > System users, add one, assign the app and the Page, and generate a token with the Page permissions. Meta says these do not expire on a timer (they can still be revoked). A token from Graph API Explorer is tied to your personal login and can stop working. The Settings page shows the token type and expiry.
@@ -80,7 +82,24 @@ In CloudPanel:
 
 If port 8000 is already used by one of your PM2 apps, put `APP_PORT=8010` (any free port) in the `.env` next to `docker-compose.yml` and use that port in the proxy URL. Check with `ss -ltnp | grep 8000`.
 
-Live dashboard updates already send `X-Accel-Buffering: no`, so Nginx needs no extra settings.
+Live dashboard updates already send `X-Accel-Buffering: no`, so Nginx needs no extra settings for streaming.
+
+**Required: the proxy must overwrite `X-Forwarded-For`, not append to it.** The dashboard locks an IP out after 5 wrong login attempts, keyed on the client address the app sees. If the proxy appends (`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, a common default), a client can send its own `X-Forwarded-For` value first and rotate it to dodge the lockout. The app only trusts forwarded headers from loopback/private proxy addresses (never `*`) and reads the chain from the right, which already defeats a spoofed first entry for public clients — but overwriting is still required, in particular so clients on private/LAN addresses cannot spoof either. In the site's Nginx config (in CloudPanel, the site's vhost / Nginx settings for the reverse-proxy site), make the proxy block set:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+}
+```
+
+Then reload Nginx (`nginx -t && systemctl reload nginx`, or CloudPanel's reload) and check the site still loads. For Apache, the equivalent is `RequestHeader set X-Forwarded-For "%{REMOTE_ADDR}s"` (with `mod_headers`) alongside `ProxyPass`. The bundled Caddy profile already overwrites the header (see `Caddyfile`).
+
+If your proxy reaches the app from an address outside loopback/private ranges, set `FORWARDED_ALLOW_IPS` in `fb_agent/.env` to that proxy's exact address or CIDR (comma-separated) and restart; never set it to `*` — the container refuses a value containing `*` and falls back to loopback/private ranges. You can also narrow it, e.g. `FORWARDED_ALLOW_IPS=127.0.0.1,172.16.0.0/12` for the usual Docker bridge. Do not publish the app port on a public interface: keep the Compose `127.0.0.1:` binding so only the proxy can reach it.
 
 Memory is capped in `docker-compose.yml` (app 350 MB, database 256 MB) so this app cannot take memory from the other apps on the server.
 
@@ -188,7 +207,7 @@ PUBLIC_URL=https://agent.tamiz.pro
 DRY_RUN=false
 ```
 
-Optional lines: `TELEGRAM_BOT_TOKEN`, `RETENTION_DAYS`, `APP_PORT`, and the AI provider settings (`LLM_PROVIDER`, `MISTRAL_API_KEY`, `MISTRAL_MODEL`, ...; Settings > AI model in the dashboard can set these instead). Leave out `DATABASE_URL`, `DATABASE_PATH`, `KNOWLEDGE_FILE` and `COOKIE_SECURE`: Compose sets them.
+Optional lines: `TELEGRAM_BOT_TOKEN`, `RETENTION_DAYS`, `APP_PORT`, `AGENT_TIMEZONE` (default `Asia/Dhaka`), `FORWARDED_ALLOW_IPS` (never `*`; see section 4a), and the AI provider settings (`LLM_PROVIDER`, `MISTRAL_API_KEY`, `MISTRAL_MODEL`, ...; Settings > AI model in the dashboard can set these instead). Leave out `DATABASE_URL`, `DATABASE_PATH`, `KNOWLEDGE_FILE` and `COOKIE_SECURE`: Compose sets them.
 
 If a required line is missing or empty, the deploy stops before changing anything on the VPS. Wrap any value that contains `$` in single quotes, so Compose does not treat it as a variable.
 
@@ -229,7 +248,7 @@ Earlier versions kept data in `/data/agent.db`. The new version starts with an e
 
 ## Security notes
 
-- The dashboard has one admin account. Use a password of 16 or more characters. Five wrong attempts from one IP lock that IP out for 15 minutes.
+- The dashboard has one admin account. Use a password of 16 or more characters. Five wrong attempts from one IP lock that IP out for 15 minutes. That only works if the reverse proxy overwrites `X-Forwarded-For` with the real client address (section 4a) and forwarded headers are trusted from loopback/private proxy addresses only, never `*`.
 - Login cookies are `HttpOnly`, `Secure` and `SameSite=Strict`, and expire after 7 days.
 - Keep the app at **one** worker. The live stream and the login lockout are held in memory.
 - Only the web server is public. The app listens on 127.0.0.1 only, and the database only on the internal Docker network.

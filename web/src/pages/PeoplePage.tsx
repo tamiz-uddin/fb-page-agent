@@ -8,7 +8,7 @@ import { PlatformTag, StatusBadge } from "@/components/app/status";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input, Label, Textarea } from "@/components/ui/input";
-import { Avatar, Empty, Skeleton } from "@/components/ui/misc";
+import { Avatar, Empty, QueryError, Skeleton } from "@/components/ui/misc";
 import { Select } from "@/components/ui/select";
 import { api, avatarUrl, type Contact, type Relationship } from "@/lib/api";
 import { shortDate, timeAgo } from "@/lib/format";
@@ -64,8 +64,19 @@ export function PeoplePage() {
             )}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
+            {people.isError && list.length > 0 && (
+              <div className="p-3 pb-0">
+                <QueryError title="Couldn't refresh people" error={people.error}
+                  retrying={people.isFetching} onRetry={() => people.refetch()} />
+              </div>
+            )}
             {people.isLoading ? (
               <div className="space-y-3 p-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
+            ) : people.isError && !list.length ? (
+              <div className="p-4">
+                <QueryError title="Couldn't load people" error={people.error}
+                  retrying={people.isFetching} onRetry={() => people.refetch()} />
+              </div>
             ) : !list.length ? (
               <Empty icon={<Users />} title={query || tag ? "Nobody matches" : "No one yet"}
                 hint={query || tag ? undefined : "People appear here after their first message or comment."} />
@@ -95,7 +106,7 @@ export function PeoplePage() {
         </Card>
 
         {current != null ? <PersonDetail key={current} id={current} onTag={setTag} onGone={() => setSelected(null)} />
-          : !people.isLoading && <div />}
+          : !people.isLoading && !people.isError && <div />}
       </div>
     </div>
   );
@@ -105,15 +116,23 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
   const qc = useQueryClient();
   const openEvent = useOpenEvent();
   const detail = useQuery({ queryKey: keys.person(id), queryFn: () => api.person(id) });
-  const [form, setForm] = useState<{ name: string; tags: string; notes: string; summary: string; relationship: Relationship | "unset" } | null>(null);
+  type PersonForm = { name: string; tags: string; notes: string; summary: string; relationship: Relationship | "unset" };
+  const [form, setForm] = useState<PersonForm | null>(null);
+  // Snapshot the form started from: only fields changed against this are sent, so an
+  // agent-updated summary/notes in the meantime is never overwritten by stale values.
+  const [base, setBase] = useState<PersonForm | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const c = detail.data?.contact;
+  const formOf = (x: Contact): PersonForm => ({
+    name: x.name ?? "", tags: x.tags.replaceAll(",", ", "), notes: x.notes, summary: x.summary,
+    relationship: x.relationship || "unset",
+  });
 
   useEffect(() => {
-    if (c && form === null) setForm({
-      name: c.name ?? "", tags: c.tags.replaceAll(",", ", "), notes: c.notes, summary: c.summary,
-      relationship: c.relationship || "unset",
-    });
+    if (c && form === null) { setForm(formOf(c)); setBase(formOf(c)); }
+    // formOf is rebuilt each render; only the first loaded contact should seed the form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [c, form]);
 
   const invalidate = () => {
@@ -121,12 +140,52 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
     qc.invalidateQueries({ queryKey: keys.person(id) });
   };
   const save = useMutation({
-    mutationFn: () => api.updatePerson(id, {
-      name: form!.name, notes: form!.notes, summary: form!.summary,
-      tags: form!.tags.split(",").map((t) => t.trim()).filter(Boolean),
-      relationship: form!.relationship === "unset" ? "" : form!.relationship,
-    }),
-    onSuccess: () => { invalidate(); toast.success("Saved"); },
+    mutationFn: async () => {
+      const f = form!, b = base!;
+      const tagsOf = (t: string) => t.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(",");
+      const patch: Parameters<typeof api.updatePerson>[1] = {};
+      if (f.name !== b.name) patch.name = f.name;
+      if (f.notes !== b.notes) patch.notes = f.notes;
+      if (f.summary !== b.summary) patch.summary = f.summary;
+      if (tagsOf(f.tags) !== tagsOf(b.tags)) patch.tags = f.tags.split(",").map((t) => t.trim()).filter(Boolean);
+      if (f.relationship !== b.relationship) patch.relationship = f.relationship === "unset" ? "" : f.relationship;
+      if (!Object.keys(patch).length) return c!;
+      // Refetch first: if a field being saved changed on the server since the form
+      // loaded (e.g. the agent rewrote the summary), stop instead of overwriting it.
+      const fresh = (await api.person(id)).contact;
+      const serverNow: Record<string, string> = {
+        name: fresh.name ?? "", notes: fresh.notes, summary: fresh.summary,
+        tags: tagsOf(fresh.tags), relationship: fresh.relationship,
+      };
+      const baseVal: Record<string, string> = {
+        name: b.name, notes: b.notes, summary: b.summary,
+        tags: tagsOf(b.tags), relationship: b.relationship === "unset" ? "" : b.relationship,
+      };
+      const patchVal: Record<string, string> = {
+        name: f.name, notes: f.notes, summary: f.summary,
+        tags: tagsOf(f.tags), relationship: f.relationship === "unset" ? "" : f.relationship,
+      };
+      for (const k of Object.keys(patch)) {
+        if (serverNow[k] !== baseVal[k] && serverNow[k] !== patchVal[k]) {
+          qc.setQueryData(keys.person(id), (old: typeof detail.data) =>
+            old ? { ...old, contact: fresh } : old);
+          throw new Error(
+            `This person's ${k} changed since you opened the form, so saving would overwrite the newer value. ` +
+            "Reload the person and re-apply your change.");
+        }
+      }
+      return api.updatePerson(id, patch);
+    },
+    onSuccess: (updated) => {
+      // Rebase onto the saved values, keeping anything typed while the save ran.
+      setBase(formOf(updated));
+      setForm((f) => (f ? { ...formOf(updated), ...Object.fromEntries(
+        (Object.keys(f) as (keyof PersonForm)[])
+          .filter((k) => base && f[k] !== base[k] && f[k] !== formOf(updated)[k])
+          .map((k) => [k, f[k]])) } : f));
+      invalidate();
+      toast.success("Saved");
+    },
     onError: (e: Error) => toast.error(e.message),
   });
   const refresh = useMutation({
@@ -135,6 +194,7 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
       invalidate();
       qc.invalidateQueries({ queryKey: ["threads"] });
       setForm((f) => (f ? { ...f, name: c.name ?? "" } : f));
+      setBase((b) => (b ? { ...b, name: c.name ?? "" } : b));
       toast.success(c.name ? `Updated: ${c.name}` : "Facebook shared no profile for this person");
     },
     onError: (e: Error) => toast.error(e.message),
@@ -168,6 +228,8 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
   const paused = !!c && c.paused_until !== null && c.paused_until * 1000 > Date.now();
 
   async function exportData() {
+    if (exporting) return;
+    setExporting(true);
     try {
       const data = await api.exportPerson(id);
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
@@ -176,15 +238,26 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
       URL.revokeObjectURL(url);
     } catch (e) {
       toast.error((e as Error).message);
+    } finally {
+      setExporting(false);
     }
   }
 
-  if (!c || !form) {
+  if (detail.isError && !c) {
+    return (
+      <Card className="p-5">
+        <QueryError title="Couldn't load this person" error={detail.error}
+          retrying={detail.isFetching} onRetry={() => detail.refetch()} />
+      </Card>
+    );
+  }
+  if (!c || !form || !base) {
     return <Card className="space-y-3 p-5"><Skeleton className="h-8 w-48" /><Skeleton className="h-24 w-full" /></Card>;
   }
-  const dirty = form.name !== (c.name ?? "") || form.notes !== c.notes || form.summary !== c.summary
-    || form.tags.split(",").map((t) => t.trim()).filter(Boolean).join(",") !== c.tags
-    || form.relationship !== (c.relationship || "unset");
+  const dirty = form.name !== base.name || form.notes !== base.notes || form.summary !== base.summary
+    || form.tags.split(",").map((t) => t.trim()).filter(Boolean).join(",")
+      !== base.tags.split(",").map((t) => t.trim()).filter(Boolean).join(",")
+    || form.relationship !== base.relationship;
 
   return (
     <div className="min-w-0 space-y-6">
@@ -211,19 +284,22 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" icon={<RefreshCw />} loading={refresh.isPending} onClick={() => refresh.mutate()}>
+            <Button size="sm" icon={<RefreshCw />} loading={refresh.isPending}
+              disabled={save.isPending || pause.isPending || resume.isPending} onClick={() => refresh.mutate()}>
               Refresh from Facebook
             </Button>
             {paused ? (
-              <Button size="sm" icon={<Play />} loading={resume.isPending} onClick={() => resume.mutate()}>Resume agent</Button>
+              <Button size="sm" icon={<Play />} loading={resume.isPending} disabled={pause.isPending} onClick={() => resume.mutate()}>Resume agent</Button>
             ) : (
               <>
-                <Button size="sm" icon={<Pause />} loading={pause.isPending} onClick={() => pause.mutate(8)}>Pause 8h</Button>
-                <Button size="sm" icon={<Pause />} loading={pause.isPending} onClick={() => pause.mutate(24)}>Pause 24h</Button>
+                <Button size="sm" icon={<Pause />} loading={pause.isPending && pause.variables === 8}
+                  disabled={pause.isPending || resume.isPending} onClick={() => pause.mutate(8)}>Pause 8h</Button>
+                <Button size="sm" icon={<Pause />} loading={pause.isPending && pause.variables === 24}
+                  disabled={pause.isPending || resume.isPending} onClick={() => pause.mutate(24)}>Pause 24h</Button>
               </>
             )}
-            <Button size="sm" icon={<Download />} onClick={exportData}>Export</Button>
-            <Button size="sm" variant="danger" icon={<Trash2 />} onClick={() => setConfirm(true)}>Forget</Button>
+            <Button size="sm" icon={<Download />} loading={exporting} onClick={exportData}>Export</Button>
+            <Button size="sm" variant="danger" icon={<Trash2 />} disabled={forget.isPending} onClick={() => setConfirm(true)}>Forget</Button>
           </div>
         </div>
         <div className="grid gap-4 p-5 md:grid-cols-2">
@@ -259,7 +335,7 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
               onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </div>
           <div className="md:col-span-2">
-            <Button variant="primary" size="sm" icon={<Save />} disabled={!dirty} loading={save.isPending}
+            <Button variant="primary" size="sm" icon={<Save />} disabled={!dirty || save.isPending} loading={save.isPending}
               onClick={() => save.mutate()}>Save</Button>
           </div>
         </div>
@@ -276,8 +352,9 @@ function PersonDetail({ id, onTag, onGone }: { id: number; onTag: (t: string) =>
               <li key={f.id} className="flex items-start gap-3 px-5 py-2.5 text-sm">
                 <span className="flex-1">{f.text}</span>
                 <span className="shrink-0 text-xs text-ink-3">{shortDate(f.created_at)}</span>
-                <button aria-label="Remove this fact" onClick={() => forgetFact.mutate(f.id)}
-                  className="rounded p-0.5 text-ink-3 hover:bg-hover hover:text-critical">
+                <button aria-label="Remove this fact" disabled={forgetFact.isPending}
+                  onClick={() => forgetFact.mutate(f.id)}
+                  className="rounded p-0.5 text-ink-3 hover:bg-hover hover:text-critical disabled:pointer-events-none disabled:opacity-50">
                   <X className="size-4" />
                 </button>
               </li>

@@ -14,9 +14,14 @@ def submit(fn, *args, **kwargs) -> None:
         try:
             fn(*args, **kwargs)
         except Exception as exc:  # background work must never crash the server
-            log.error("Background job %s failed: %s: %s", fn.__name__, type(exc).__name__, str(exc)[:200])
+            log.error("Background job %s failed: %s: %s",
+                      getattr(fn, "__name__", type(fn).__name__), type(exc).__name__, str(exc)[:200])
 
     if inline:
         run()
     else:
-        _pool.submit(run)
+        try:
+            _pool.submit(run)
+        except RuntimeError:  # pool shut down (server stopping): drop the job
+            log.warning("Background job %s dropped: worker pool is shut down",
+                        getattr(fn, "__name__", type(fn).__name__))

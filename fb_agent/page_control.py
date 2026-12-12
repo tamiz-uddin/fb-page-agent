@@ -47,6 +47,11 @@ class ControlError(ValueError):
     pass
 
 
+def _sub(data: dict, key: str) -> dict:
+    value = data.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 def profile() -> dict:
     data = page_call("GET", P(), {"fields": PROFILE_FIELDS})
     return {
@@ -55,8 +60,8 @@ def profile() -> dict:
         "phone": data.get("phone", ""), "website": data.get("website", ""), "emails": data.get("emails", []),
         "hours": data.get("hours", {}), "address": data.get("single_line_address", ""),
         "followers": data.get("followers_count"), "likes": data.get("fan_count"),
-        "picture": (data.get("picture") or {}).get("data", {}).get("url"),
-        "cover": (data.get("cover") or {}).get("source"),
+        "picture": _sub(_sub(data, "picture"), "data").get("url"),
+        "cover": _sub(data, "cover").get("source"),
     }
 
 
@@ -86,8 +91,12 @@ def update_profile(values: dict) -> dict:
         if key == "website" and value and not re.match(r"^https?://", str(value)):
             raise ControlError("The website must start with http:// or https://")
         if key == "emails":
+            if not isinstance(value, (list, tuple)):
+                raise ControlError("Emails must be a list.")
             value = json.dumps([str(e).strip() for e in value if str(e).strip()][:5])
         if key == "hours":
+            if not isinstance(value, dict):
+                raise ControlError("Opening hours must be an object like {\"mon_1_open\": \"09:00\"}.")
             value = json.dumps(_check_hours(value))
         body[key] = value
     if not body:
@@ -101,9 +110,9 @@ def _post_out(p: dict) -> dict:
         "id": p["id"], "message": p.get("message", ""), "created_time": p.get("created_time"),
         "permalink_url": p.get("permalink_url"), "picture": p.get("full_picture"),
         "type": p.get("status_type"), "published": p.get("is_published", True),
-        "shares": (p.get("shares") or {}).get("count", 0),
-        "comments": ((p.get("comments") or {}).get("summary") or {}).get("total_count", 0),
-        "reactions": ((p.get("reactions") or {}).get("summary") or {}).get("total_count", 0),
+        "shares": _sub(p, "shares").get("count", 0),
+        "comments": _sub(_sub(p, "comments"), "summary").get("total_count", 0),
+        "reactions": _sub(_sub(p, "reactions"), "summary").get("total_count", 0),
         "scheduled_for": p.get("scheduled_publish_time"),
     }
 
@@ -113,14 +122,15 @@ def posts(after: str | None = None, limit: int = 20) -> dict:
     if after:
         params["after"] = after
     data = page_call("GET", f"{P()}/published_posts", params)
-    return {"posts": [_post_out(p) for p in data.get("data", [])],
-            "next": (data.get("paging") or {}).get("cursors", {}).get("after") if (data.get("paging") or {}).get("next") else None}
+    paging = _sub(data, "paging")
+    return {"posts": [_post_out(p) for p in data.get("data") or [] if isinstance(p, dict) and p.get("id")],
+            "next": _sub(paging, "cursors").get("after") if paging.get("next") else None}
 
 
 def scheduled_posts() -> list[dict]:
     data = page_call("GET", f"{P()}/scheduled_posts",
                      {"fields": "id,message,created_time,scheduled_publish_time,permalink_url,full_picture"})
-    return [_post_out(p) for p in data.get("data", [])]
+    return [_post_out(p) for p in data.get("data") or [] if isinstance(p, dict) and p.get("id")]
 
 
 def _own_post(post_id: str) -> str:
@@ -145,12 +155,12 @@ def delete_post(post_id: str) -> None:
 def _comment_out(c: dict) -> dict:
     return {
         "id": c["id"], "message": c.get("message", ""), "created_time": c.get("created_time"),
-        "from": {"id": (c.get("from") or {}).get("id"), "name": (c.get("from") or {}).get("name")},
-        "is_page": (c.get("from") or {}).get("id") == P(),
+        "from": {"id": _sub(c, "from").get("id"), "name": _sub(c, "from").get("name")},
+        "is_page": _sub(c, "from").get("id") == P(),
         "hidden": bool(c.get("is_hidden")), "can_hide": bool(c.get("can_hide")),
         "can_remove": bool(c.get("can_remove")), "can_reply": bool(c.get("can_comment", True)),
         "likes": c.get("like_count", 0), "replies": c.get("comment_count", 0),
-        "parent_id": (c.get("parent") or {}).get("id"), "permalink_url": c.get("permalink_url"),
+        "parent_id": _sub(c, "parent").get("id"), "permalink_url": c.get("permalink_url"),
     }
 
 
@@ -159,9 +169,9 @@ def comments(post_id: str, after: str | None = None) -> dict:
     if after:
         params["after"] = after
     data = page_call("GET", f"{_own_post(post_id)}/comments", params)
-    paging = data.get("paging") or {}
-    return {"comments": [_comment_out(c) for c in data.get("data", [])],
-            "next": paging.get("cursors", {}).get("after") if paging.get("next") else None}
+    paging = _sub(data, "paging")
+    return {"comments": [_comment_out(c) for c in data.get("data") or [] if isinstance(c, dict) and c.get("id")],
+            "next": _sub(paging, "cursors").get("after") if paging.get("next") else None}
 
 
 def _comment_id(comment_id: str) -> str:
@@ -198,8 +208,12 @@ def insights(days: int = 28) -> dict:
         except GraphError:
             continue  # one retired or unavailable metric must not break the rest
         series = []
-        for block in data.get("data", []):
-            for v in block.get("values", []):
+        for block in data.get("data") or []:
+            if not isinstance(block, dict):
+                continue
+            for v in block.get("values") or []:
+                if not isinstance(v, dict):
+                    continue
                 value = v.get("value")
                 if isinstance(value, dict):
                     value = sum(x for x in value.values() if isinstance(x, (int, float)))
@@ -219,7 +233,10 @@ def post_insights(post_id: str) -> dict:
     except GraphError as exc:
         return {"metrics": {}, "note": str(exc)}
     metrics = {}
-    for block in data.get("data", []):
-        value = (block.get("values") or [{}])[0].get("value")
+    for block in data.get("data") or []:
+        if not isinstance(block, dict):
+            continue
+        values = block.get("values") or [{}]
+        value = values[0].get("value") if isinstance(values[0], dict) else None
         metrics[block.get("name")] = value
     return {"metrics": metrics, "note": None if metrics else "No insights for this post yet."}

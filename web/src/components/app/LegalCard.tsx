@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
-import { Alert, Skeleton } from "@/components/ui/misc";
+import { Alert, QueryError, Skeleton } from "@/components/ui/misc";
 import { api, type LegalDetails } from "@/lib/api";
 import { keys } from "@/lib/queries";
 
@@ -20,12 +20,20 @@ export function LegalCard() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: keys.legal, queryFn: api.legal });
   const [f, setF] = useState<LegalDetails | null>(null);
-  useEffect(() => { if (q.data) setF(q.data); }, [q.data]);
+  useEffect(() => { if (q.data) setF((prev) => prev ?? q.data); }, [q.data]);
   const save = useMutation({
     mutationFn: () => api.saveLegal({ operator_name: f!.operator_name, contact_email: f!.contact_email, country: f!.country }),
     onSuccess: (n) => { qc.setQueryData(keys.legal, n); toast.success("Saved", { description: "The public pages show it now." }); },
     onError: (e: Error) => toast.error(e.message),
   });
+  if (q.isError && !q.data) {
+    return (
+      <Card className="p-5">
+        <QueryError title="Couldn't load public page details" error={q.error}
+          retrying={q.isFetching} onRetry={() => q.refetch()} />
+      </Card>
+    );
+  }
   if (!f || !q.data) return <Card className="p-5"><Skeleton className="h-24" /></Card>;
   const dirty = ["operator_name", "contact_email", "country"].some((k) => f[k as keyof LegalDetails] !== q.data[k as keyof LegalDetails]);
   const base = window.location.origin;
@@ -54,7 +62,7 @@ export function LegalCard() {
         </div>
         <p className="text-[11px] text-ink-3">The text describes what this tool does. It is a starting point, not legal advice: have it checked for your country.</p>
         <div className="flex justify-end">
-          <Button variant="primary" icon={<Save />} disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()}>Save</Button>
+          <Button variant="primary" icon={<Save />} disabled={!dirty || save.isPending} loading={save.isPending} onClick={() => save.mutate()}>Save</Button>
         </div>
       </div>
     </Card>

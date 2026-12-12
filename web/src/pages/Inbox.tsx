@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowLeft, Check, CheckCheck, CheckCircle2, Clock, EyeOff, MessageSquareText, Pause, PenLine, Search, Send, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, CheckCircle2, Clock, EyeOff, MessageSquareText, Pause, PenLine, Search, Send, X } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Bubble, MESSAGING_WINDOW_S } from "@/components/app/EventSheet";
@@ -8,7 +8,7 @@ import { PlatformTag, senderName, StatusBadge } from "@/components/app/status";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input, Textarea } from "@/components/ui/input";
-import { Alert, Avatar, Empty, Kbd, Skeleton } from "@/components/ui/misc";
+import { Avatar, Empty, Kbd, QueryError, Skeleton } from "@/components/ui/misc";
 import { Segmented } from "@/components/ui/segmented";
 import { api, ApiError, avatarUrl, type AgentEvent, type Platform, type Thread } from "@/lib/api";
 import { fullTime, timeAgo, useNow } from "@/lib/format";
@@ -61,8 +61,19 @@ export function InboxPage() {
             </div>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
+            {threads.isError && list.length > 0 && (
+              <div className="p-3 pb-0">
+                <QueryError title="Couldn't refresh conversations" error={threads.error}
+                  retrying={threads.isFetching} onRetry={() => threads.refetch()} />
+              </div>
+            )}
             {threads.isPending ? (
               <div className="space-y-3 p-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 w-full" />)}</div>
+            ) : threads.isError && !list.length ? (
+              <div className="p-4">
+                <QueryError title="Couldn't load conversations" error={threads.error}
+                  retrying={threads.isFetching} onRetry={() => threads.refetch()} />
+              </div>
             ) : !list.length ? (
               show === "needs" && !query ? (
                 <Empty icon={<CheckCircle2 className="text-good" />} title="All caught up"
@@ -156,13 +167,14 @@ function ThreadView({ id, onBack }: { id: string; onBack: () => void }) {
     bottom.current?.scrollIntoView({ block: "end" });
   }, [lastId]);
 
-  if (thread.isError) {
+  if (thread.isError && !thread.data) {
     return (
       <div className="p-6">
-        <Alert icon={<TriangleAlert />}>
-          {thread.error instanceof ApiError && thread.error.status === 404
-            ? "This conversation no longer exists. It may have been deleted by the retention policy." : thread.error.message}
-        </Alert>
+        <QueryError title="Couldn't load this conversation" retrying={thread.isFetching}
+          onRetry={() => thread.refetch()}
+          error={thread.error instanceof ApiError && thread.error.status === 404
+            ? new Error("This conversation no longer exists. It may have been deleted by the retention policy.")
+            : thread.error} />
       </div>
     );
   }
@@ -175,6 +187,7 @@ function ThreadView({ id, onBack }: { id: string; onBack: () => void }) {
   const pendingCount = events.filter(isPending).length;
 
   async function act(key: string, fn: () => Promise<AgentEvent>, success: string, after?: () => void) {
+    if (busy) return;
     setBusy(key);
     try {
       upsert(await fn());
@@ -192,7 +205,9 @@ function ThreadView({ id, onBack }: { id: string; onBack: () => void }) {
   const send = () => {
     const body = text.trim();
     if (!body || busy) return;
-    act(`reply-${target.id}`, () => api.reply(target.id, body), "Reply sent", () => { setText(""); setTargetId(null); });
+    act(`reply-${target.id}`, () => api.reply(target.id, body),
+      target.status === "follow_up" ? "Follow-up sent" : "Reply sent",
+      () => { setText(""); setTargetId(null); });
   };
   const edit = (e: AgentEvent) => {
     setTargetId(e.id);
@@ -201,6 +216,8 @@ function ThreadView({ id, onBack }: { id: string; onBack: () => void }) {
   };
   const replyTo = (e: AgentEvent) => {
     setTargetId(e.id);
+    // A follow-up starts empty: e.reply is the holding reply that already went out.
+    if (e.status === "follow_up") setText("");
     window.setTimeout(() => box.current?.focus(), 0);
   };
   const outsideWindow = target.channel === "dm" && now / 1000 - target.created_at > MESSAGING_WINDOW_S;
@@ -225,6 +242,12 @@ function ThreadView({ id, onBack }: { id: string; onBack: () => void }) {
         <p className="border-b border-line bg-panel-2/40 px-4 py-2 text-xs text-ink-2">
           <span className="text-ink-3">Assistant's note: </span>{contact.summary}
         </p>
+      )}
+      {thread.isError && (
+        <div className="border-b border-line px-4 py-2">
+          <QueryError title="Couldn't refresh this conversation" error={thread.error}
+            retrying={thread.isFetching} onRetry={() => thread.refetch()} />
+        </div>
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4" aria-label="Conversation">
@@ -266,10 +289,14 @@ function ThreadView({ id, onBack }: { id: string; onBack: () => void }) {
           <Textarea ref={box} value={text} onChange={(e) => setText(e.target.value)} rows={2} maxLength={2000}
             onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); send(); } }}
             aria-label={target.channel === "comment" ? "Public reply" : "Reply"}
-            placeholder={target.channel === "comment" ? "Write a public reply. Everyone can see it." : `Message ${name}…`}
+            placeholder={target.status === "follow_up"
+              ? `Write the follow-up you promised ${name}…`
+              : target.channel === "comment" ? "Write a public reply. Everyone can see it." : `Message ${name}…`}
             className="min-h-[2.75rem] flex-1 resize-none" />
-          <Button variant="primary" icon={<Send />} disabled={!text.trim()} loading={busy === `reply-${target.id}`}
-            onClick={send} aria-label="Send reply">Send</Button>
+          <Button variant="primary" icon={<Send />} disabled={!text.trim() || busy !== null} loading={busy === `reply-${target.id}`}
+            onClick={send} aria-label={target.status === "follow_up" ? "Send follow-up" : "Send reply"}>
+            {target.status === "follow_up" ? "Send follow-up" : "Send"}
+          </Button>
         </div>
         <p className="mt-1.5 flex justify-between text-[11px] text-ink-3">
           {outsideWindow
@@ -301,7 +328,12 @@ function Message({ e, now, targeted, busy, onApprove, onResolve, onHold, onHide,
   const pending = isPending(e);
   const waiting = e.status === "waiting";
   const proposed = e.action === "reply" && e.reply && !["sent", "resolved", "follow_up", "waiting", "sending", "merged"].includes(e.status);
-  const canApprove = pending && (e.action === "reply" || e.action === "hide") && !!(e.action === "hide" || e.reply);
+  // follow_up: the holding reply was already sent, so approving would 409 ("Already done");
+  // the owner sends a new follow-up via the composer instead. Instagram cannot hide comments.
+  const canApprove = pending && e.status !== "follow_up"
+    && (e.action === "reply" || (e.action === "hide" && e.platform !== "instagram"))
+    && !!(e.action === "hide" || e.reply);
+  const canHide = e.channel === "comment" && e.platform !== "instagram" && e.action !== "hide";
   const time = new Date(e.created_at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
   return (
@@ -332,19 +364,24 @@ function Message({ e, now, targeted, busy, onApprove, onResolve, onHold, onHide,
           {e.error && <span className="max-w-[28rem] truncate text-[11px] text-critical" title={e.error}>{e.error}</span>}
           {canApprove && (
             <Button size="sm" variant="primary" icon={e.action === "hide" ? <EyeOff /> : <Check />}
-              loading={busy === `approve-${e.id}`} onClick={onApprove}>{e.action === "hide" ? "Hide" : waiting ? "Send now" : "Send"}</Button>
+              loading={busy === `approve-${e.id}`} disabled={busy !== null} onClick={onApprove}>{e.action === "hide" ? "Hide" : waiting ? "Send now" : "Send"}</Button>
           )}
           {waiting && (
-            <Button size="sm" variant="ghost" icon={<Pause />} loading={busy === `hold-${e.id}`} onClick={onHold}>Hold</Button>
+            <Button size="sm" variant="ghost" icon={<Pause />} loading={busy === `hold-${e.id}`} disabled={busy !== null} onClick={onHold}>Hold</Button>
           )}
           {e.action === "reply" && e.reply && e.status !== "follow_up"
-            ? <Button size="sm" icon={<PenLine />} onClick={onEdit}>Edit</Button>
-            : <Button size="sm" icon={<PenLine />} onClick={onReply}>Reply</Button>}
-          {e.channel === "comment" && e.action !== "hide" && (
-            <Button size="sm" variant="ghost" icon={<EyeOff />} loading={busy === `hide-${e.id}`} onClick={onHide}>Hide</Button>
+            ? <Button size="sm" icon={<PenLine />} disabled={busy !== null} onClick={onEdit}>Edit</Button>
+            : (
+              <Button size="sm" variant={e.status === "follow_up" ? "primary" : "secondary"} icon={<PenLine />}
+                disabled={busy !== null} onClick={onReply}>
+                {e.status === "follow_up" ? "Send follow-up" : "Reply"}
+              </Button>
+            )}
+          {canHide && (
+            <Button size="sm" variant="ghost" icon={<EyeOff />} loading={busy === `hide-${e.id}`} disabled={busy !== null} onClick={onHide}>Hide</Button>
           )}
           {!waiting && (
-            <Button size="sm" variant="ghost" icon={<CheckCheck />} loading={busy === `resolve-${e.id}`} onClick={onResolve}>
+            <Button size="sm" variant="ghost" icon={<CheckCheck />} loading={busy === `resolve-${e.id}`} disabled={busy !== null} onClick={onResolve}>
               {e.status === "escalated" || e.status === "follow_up" ? "Resolve" : "Skip"}
             </Button>
           )}

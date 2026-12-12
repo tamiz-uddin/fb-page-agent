@@ -78,6 +78,12 @@ def history_for(ev: dict) -> str:
             continue
         if e.get("text"):
             turns.append(("them", e["text"]))
-        if e.get("reply") and e["status"] in (db.SENT, db.FOLLOW_UP, db.RESOLVED) and e.get("handled_by"):
+        # Only replies that actually went out. RESOLVED is deliberately not
+        # here: resolving keeps the agent's unsent suggestion in `reply`, and
+        # showing it as a "Me:" turn would tell the agent it said things that
+        # were never sent. (A holding reply that was sent and later followed
+        # up appears as the separate SENT follow-up event.)
+        if (e.get("reply") and e["status"] in (db.SENT, db.FOLLOW_UP)
+                and e.get("handled_by") and e.get("action") in (None, "reply")):
             turns.append(("me", e["reply"]))
     return format_history(turns)

@@ -818,12 +818,13 @@ def test_timing_sleep_hours():
     import timing
 
     cfg = {**timing.DEFAULTS, "sleep_enabled": True, "sleep_start": "23:00", "sleep_end": "07:00"}
-    night = datetime.datetime(2026, 12, 11, 2, 30).timestamp()
+    tz = timing.agent_timezone()  # sleep hours are in the owner's timezone, not the server's
+    night = datetime.datetime(2026, 12, 11, 2, 30, tzinfo=tz).timestamp()
     wake = timing.sleep_until(night, cfg)
-    assert datetime.datetime.fromtimestamp(wake).hour == 7
+    assert datetime.datetime.fromtimestamp(wake, tz).hour == 7
     p = timing.plan("hi", "hello", now=night, cfg=cfg)
     assert p["send_at"] >= wake and p["seen_at"] == p["typing_at"]  # not even "seen" until morning
-    assert timing.sleep_until(datetime.datetime(2026, 12, 11, 12, 0).timestamp(), cfg) is None
+    assert timing.sleep_until(datetime.datetime(2026, 12, 11, 12, 0, tzinfo=tz).timestamp(), cfg) is None
 
 
 def test_waiting_reply_goes_out_later_with_seen_and_typing(client, monkeypatch, calls):

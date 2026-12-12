@@ -2,7 +2,7 @@
 from config import settings
 from fb_client import hide_comment, reply_to_comment, send_message, sender_action
 
-from .base import Incoming, UnsupportedAction
+from .base import Incoming, UnsupportedAction, as_dict, as_id, as_list, as_text
 
 
 def _placeholder(message: dict) -> str | None:
@@ -10,9 +10,10 @@ def _placeholder(message: dict) -> str | None:
     if message.get("sticker_id"):
         return "[sticker]"
     kinds = []
-    for att in message.get("attachments") or []:
-        t = att.get("type")
-        title = (att.get("title") or "").strip()
+    for att in as_list(message.get("attachments")):
+        att = as_dict(att)
+        t = att.get("type") if isinstance(att.get("type"), str) else None
+        title = (att.get("title") or "").strip() if isinstance(att.get("title"), str) else ""
         if t == "image":
             kinds.append("[image]")
         elif t in ("audio", "voice"):
@@ -30,38 +31,43 @@ class FacebookConnector:
     platform = "facebook"
     label = "Facebook"
     webhook_object = "page"
+    can_hide_comments = True
 
     def parse(self, payload: dict) -> list[Incoming]:
-        if payload.get("object") != self.webhook_object:
+        # Defensive throughout: a malformed payload is ignored, never a 500
+        # (Meta retries failures and eventually disables the webhook).
+        if not isinstance(payload, dict) or payload.get("object") != self.webhook_object:
             return []
         items: list[Incoming] = []
-        for entry in payload.get("entry", []):
-            for event in entry.get("messaging", []):
-                item = self._message(event)
+        for entry in as_list(payload.get("entry")):
+            entry = as_dict(entry)
+            for event in as_list(entry.get("messaging")):
+                item = self._message(as_dict(event))
                 if item:
                     items.append(item)
-            for change in entry.get("changes", []):
+            for change in as_list(entry.get("changes")):
+                change = as_dict(change)
                 if change.get("field") == "feed":
-                    item = self._comment(change.get("value", {}))
+                    item = self._comment(as_dict(change.get("value")))
                     if item:
                         items.append(item)
         return items
 
     @staticmethod
     def _message(event: dict) -> Incoming | None:
-        message = event.get("message")
+        message = as_dict(event.get("message"))
         if not message or message.get("is_echo"):
             return None  # delivery/read receipts, or our own outgoing messages
-        sender_id = event.get("sender", {}).get("id")
-        mid = message.get("mid")
+        sender_id = as_id(as_dict(event.get("sender")).get("id"))
+        mid = as_id(message.get("mid"))
         if not sender_id or not mid:
             return None
-        text = message.get("text")
+        text = as_text(message.get("text"))
         if not text:
             text = _placeholder(message)
             if not text:
                 return None
-        recipient = event.get("recipient", {}).get("id")
+        recipient = as_id(as_dict(event.get("recipient")).get("id"))
         thread_id = recipient if recipient and recipient != settings.page_id else None  # group thread
         return Incoming(platform="facebook", channel="dm", external_id=mid, sender_id=sender_id,
                         text=text, thread_id=thread_id)
@@ -70,21 +76,24 @@ class FacebookConnector:
     def _comment(value: dict) -> Incoming | None:
         if value.get("item") != "comment" or value.get("verb") != "add":
             return None
-        comment_id = value.get("comment_id")
-        text = value.get("message")
-        author = value.get("from", {})
+        comment_id = as_id(value.get("comment_id"))
+        text = as_text(value.get("message"))
+        author = as_dict(value.get("from"))
         if not comment_id or not text:
             return None
-        if author.get("id") == settings.page_id:
+        if as_id(author.get("id")) == settings.page_id:
             return None  # our own reply; answering it would loop
         return Incoming(
-            platform="facebook", channel="comment", external_id=comment_id, sender_id=author.get("id"),
-            sender_name=author.get("name"), post_id=value.get("post_id"), text=text,
+            platform="facebook", channel="comment", external_id=comment_id, sender_id=as_id(author.get("id")),
+            sender_name=as_text(author.get("name")), post_id=as_id(value.get("post_id")), text=text,
         )
 
     def reply(self, item: dict, text: str) -> None:
         if item["channel"] == "dm":
-            send_message(item.get("thread_id") or item["sender_id"], text)  # group replies go to the thread
+            target = item.get("thread_id") or item.get("sender_id")
+            if not target:
+                raise UnsupportedAction("No sender to reply to on Facebook")
+            send_message(target, text)  # group replies go to the thread
         else:
             reply_to_comment(item["external_id"], text)
 

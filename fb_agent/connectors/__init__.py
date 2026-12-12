@@ -7,7 +7,7 @@ registering it below.
 """
 from config import settings
 
-from .base import Connector, Incoming, UnsupportedAction
+from .base import Connector, Incoming, UnsupportedAction, hide_supported
 from .facebook import FacebookConnector
 
 _REGISTRY: dict[str, Connector] = {}
@@ -28,6 +28,15 @@ def all_connectors() -> list[Connector]:
     return list(_REGISTRY.values())
 
 
+def can_hide(platform: str, channel: str) -> bool:
+    """Whether hiding is possible here, per the registered connector (falling
+    back to the platform rule for a platform that is not registered)."""
+    connector = _REGISTRY.get(platform)
+    if connector is not None:
+        return channel == "comment" and bool(getattr(connector, "can_hide_comments", False))
+    return hide_supported(platform, channel)
+
+
 register(FacebookConnector())
 
 if settings.instagram_user_id:  # optional second platform
@@ -35,4 +44,4 @@ if settings.instagram_user_id:  # optional second platform
 
     register(InstagramConnector())
 
-__all__ = ["Connector", "Incoming", "UnsupportedAction", "register", "get", "all_connectors"]
+__all__ = ["Connector", "Incoming", "UnsupportedAction", "register", "get", "all_connectors", "can_hide"]

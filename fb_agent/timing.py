@@ -11,15 +11,54 @@ then scaled by the situation:
 The result is kept between min_seconds and max_seconds. In sleep hours (optional),
 replies wait until the sleep window ends, plus a few random minutes.
 
-Every delay stays far inside Meta's 24-hour reply window (max_seconds is at most 1 hour,
-sleep hours at most 12 hours).
+Every delay stays inside Meta's 24-hour reply window: max_seconds is at most 1 hour,
+and a sleep-hours wait is capped at MAX_SEND_DELAY (23 hours) however long the
+configured sleep window is.
+
+Sleep hours, the daily digest, proactive "today" and insights hour/weekday
+buckets are all in the owner's timezone: AGENT_TIMEZONE (an IANA name such as
+"Asia/Dhaka", the default), read from the environment here so no config change
+is needed. An unknown name falls back to Asia/Dhaka, then UTC.
 """
 import datetime
 import json
+import os
 import random
 import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import db
+
+DEFAULT_TIMEZONE = "Asia/Dhaka"
+MAX_SEND_DELAY = 23 * 3600  # never schedule a reply past Meta's 24-hour window
+_tz_cache: dict[str, datetime.tzinfo] = {}
+
+
+def agent_timezone() -> datetime.tzinfo:
+    """The owner's timezone (AGENT_TIMEZONE env, default Asia/Dhaka)."""
+    name = (os.environ.get("AGENT_TIMEZONE") or DEFAULT_TIMEZONE).strip() or DEFAULT_TIMEZONE
+    if name not in _tz_cache:
+        try:
+            _tz_cache[name] = ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError):
+            try:
+                _tz_cache[name] = ZoneInfo(DEFAULT_TIMEZONE)
+            except (ZoneInfoNotFoundError, ValueError):
+                _tz_cache[name] = datetime.timezone.utc
+    return _tz_cache[name]
+
+
+def now_local(ts: float | None = None) -> datetime.datetime:
+    """`ts` (epoch seconds, default now) as an aware datetime in the owner's timezone."""
+    return datetime.datetime.fromtimestamp(time.time() if ts is None else ts, agent_timezone())
+
+
+def today_local(ts: float | None = None) -> datetime.date:
+    return now_local(ts).date()
+
+
+def format_local(ts: float, fmt: str = "%d %b %H:%M") -> str:
+    return now_local(ts).strftime(fmt)
 
 DEFAULTS = {
     "enabled": True,
@@ -77,13 +116,13 @@ def _minutes(hhmm: str) -> int:
 
 
 def sleep_until(now: float, cfg: dict) -> float | None:
-    """End of the sleep window if `now` is inside it (server local time), else None."""
+    """End of the sleep window if `now` is inside it (owner's timezone), else None."""
     if not cfg["sleep_enabled"]:
         return None
     start, end = _minutes(cfg["sleep_start"]), _minutes(cfg["sleep_end"])
     if start == end:
         return None
-    local = datetime.datetime.fromtimestamp(now)
+    local = now_local(now)
     minute = local.hour * 60 + local.minute
     inside = start <= minute < end if start < end else (minute >= start or minute < end)
     if not inside:
@@ -118,6 +157,8 @@ def plan(incoming: str, reply: str, emotion: str = "neutral", last_reply_at: flo
     wake = sleep_until(now, cfg)
     if wake:
         send_at = wake + rng.uniform(3, 25) * 60
+    # A near-24h sleep window must not push the reply past Meta's 24-hour window.
+    send_at = min(send_at, now + MAX_SEND_DELAY)
     typing = min(typing, max(send_at - now - 1, 0))
     typing_at = send_at - typing
     seen_at = min(now + read, typing_at)
