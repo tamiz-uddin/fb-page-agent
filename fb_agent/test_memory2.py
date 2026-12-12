@@ -93,7 +93,7 @@ def test_migration_0014_upgrades_existing_facts(tmp_path):
     assert facts[0]["event_date"] is None and facts[0]["due_at"] is None
     assert facts[0]["superseded_by"] is None
     head = sqlite3.connect(path).execute("SELECT version_num FROM alembic_version").fetchone()[0]
-    assert head == "0014"
+    assert head == "0015"  # Phase 3 critic columns stack on 0014
 
 
 # --- flag-off parity ------------------------------------------------------------

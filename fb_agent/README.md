@@ -106,6 +106,20 @@ A business Page instead? Keep scope "conversation"/"business" and copy
   simple memory, unchanged. See `ROADMAP.md` Phase 2.
 - **Shadow mode**: `GET /api/shadow` + Overview card — dry-run proposals vs what you
   actually sent (the proposal is kept on the event as `draft`).
+  `GET /api/shadow/export` turns owner-edited and critic-revised pairs into
+  candidate eval scenarios for review (roadmap 3.4).
+- **Self-check critic** (optional, off by default; Settings > Assistant >
+  Self-check before sending): before a reply auto-sends (personal DMs by
+  default; scope and daily checking-model cap configurable, `CRITIC_*` in
+  .env as fallback), free deterministic checks catch repeated questions,
+  tui/tumi/apni register slips, length/question-count problems,
+  assistant-speak, plan/money commitments and contradictions with Memory
+  2.0 facts. Flagged or medium-confidence drafts get one LLM check that may
+  revise once (original kept as `draft`, "Revised by critic" badge in
+  Activity) or hold the reply for you; commitments always wait for you and
+  are never revised-and-sent. Verdict/flag codes are stored on the event
+  (migration `0015`, no message content); Overview shows the 24 h catch
+  rate. Off = today's behaviour, unchanged. See `ROADMAP.md` Phase 3.
 - **Per-relationship voice**: voice examples are matched to the sender's marked
   relationship (partner/family/friend/...) so tone fits the person.
 - **Non-text messages**: voice notes, images, stickers become `[voice message]` etc.
@@ -117,7 +131,7 @@ A business Page instead? Keep scope "conversation"/"business" and copy
   on the event (shown in Inbox/Activity, used by memory, purged with retention); media
   bytes are never stored. Any failure falls back to the placeholder. See `ROADMAP.md`.
 - **Evals**: `python -m evals.run --fake` checks the harness offline; `python -m evals.run`
-  scores the configured model on ~61 conversation scenarios (see `fb_agent/evals/README.md`).
+  scores the configured model on ~69 conversation scenarios (incl. seeded critic catches, tag `critic`) (see `fb_agent/evals/README.md`).
 - **Group threads**: replies in Messenger groups go to the thread (`events.thread_id`).
 - **Instagram** (optional): set `IG_USER_ID` to enable the Instagram connector
   (DMs + comment replies; hiding is not supported by the API).

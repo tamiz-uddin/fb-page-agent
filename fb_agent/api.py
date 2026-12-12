@@ -334,6 +334,38 @@ def get_shadow(_: str = User) -> dict:
     return {"proposed": proposed, "corrected": corrected}
 
 
+@router.get("/shadow/export")
+def export_shadow(_: str = User) -> dict:
+    """Candidate eval scenarios from shadow edit pairs (roadmap 3.4):
+    owner-edited drafts and critic revisions, draft = bad example, sent =
+    target. Review and edit before adding lines to evals/scenarios.jsonl;
+    nothing is added automatically."""
+    from evals import shadow as shadow_evals
+
+    def history_for(ev: dict) -> list[tuple[str, str]]:
+        if ev.get("channel") != "dm" or not ev.get("sender_id"):
+            return []
+        turns = []
+        for past in db.thread_events(ev["platform"], ev["sender_id"], 25):
+            if past["id"] >= ev["id"] or past.get("channel") != "dm":
+                continue
+            said = (past.get("media_text") or past.get("text") or "").strip()
+            if said and not said.startswith("proactive:"):
+                turns.append(("them", said))
+            if past.get("reply") and past.get("status") in (db.SENT, db.FOLLOW_UP) \
+                    and past.get("handled_by") and past.get("action") in (None, "reply"):
+                turns.append(("me", past["reply"]))
+        return turns
+
+    pairs = [(ev, history_for(ev), "owner-edited") for ev in db.edited_events(100)]
+    pairs += [(ev, history_for(ev), "critic-revised") for ev in db.critic_revised_events(100)]
+    scenarios = shadow_evals.scenarios_from_pairs(pairs, scope=training.scope())
+    return {"scenarios": scenarios,
+            "note": "Review each candidate (checks/tags especially) before adding it to "
+                    "fb_agent/evals/scenarios.jsonl. example_bad is the draft that was wrong; "
+                    "example_good is what was sent."}
+
+
 @router.get("/stream")
 async def stream(request: Request, _: str = User):
     queue = bus.subscribe()
@@ -1059,6 +1091,9 @@ class AssistantBody(BaseModel):
     voice_enabled: bool | None = None
     digest_enabled: bool | None = None
     digest_hour: int | None = Field(default=None, ge=0, le=23)
+    critic_enabled: bool | None = None
+    critic_scope: Literal["personal_dm", "dm", "all"] | None = None
+    critic_daily_cap: int | None = Field(default=None, ge=0, le=1000)
 
 
 @router.put("/assistant")

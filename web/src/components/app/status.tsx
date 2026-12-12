@@ -1,6 +1,6 @@
 import {
   AlertTriangle, Check, CheckCheck, Clock, CornerDownRight, Layers, EyeOff, FileEdit, FlaskConical, Loader2, MessageCircle,
-  MessageSquareText, MinusCircle, XCircle,
+  MessageSquareText, MinusCircle, ShieldCheck, XCircle,
 } from "lucide-react";
 import type { AgentEvent, Channel, Platform, Status } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -72,4 +72,33 @@ export function senderName(e: Pick<AgentEvent, "sender_name" | "channel" | "plat
   if (e.sender_name) return e.sender_name;
   const where = PLATFORM[e.platform]?.label ?? "";
   return e.channel === "dm" ? `${where} user`.trim() : "Commenter";
+}
+
+export function criticFlags(e: Pick<AgentEvent, "critic_flags">): string[] {
+  try {
+    const parsed = JSON.parse(e.critic_flags ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((f) => typeof f === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Self-check critic badge: only revised/held replies are badged; an "ok"
+ * verdict is the normal path and stays unmarked. */
+export function CriticBadge({ event, className }: {
+  event: Pick<AgentEvent, "critic_verdict" | "critic_flags">; className?: string;
+}) {
+  if (event.critic_verdict !== "revised" && event.critic_verdict !== "escalate") return null;
+  const flags = criticFlags(event);
+  const label = event.critic_verdict === "revised" ? "Revised by critic" : "Held by critic";
+  return (
+    <span title={flags.length ? `Self-check flags: ${flags.join(", ")}` : "Self-check"}
+      className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset",
+        event.critic_verdict === "revised"
+          ? "text-info bg-info/10 ring-info/25"
+          : "text-warning bg-warning/10 ring-warning/30", className)}>
+      <ShieldCheck className="size-3" aria-hidden />
+      {label}
+    </span>
+  );
 }

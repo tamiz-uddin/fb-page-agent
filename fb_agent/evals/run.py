@@ -22,6 +22,15 @@ Modes:
                   a judge failure reports "judge unavailable" per scenario
                   instead of crashing the run.
 
+Critic cases (roadmap 3.2-3.3): a scenario may carry `example_bad` (a
+seeded bad draft) plus `critic_flags` (flag codes the deterministic critic
+must raise on it). That expectation gates pass/fail in both modes — the
+critic is deterministic, so fake mode proves the catch with no key. The
+critic's flags on the actual decision reply are reported per scenario
+(`critic_flags_on_reply`) but do not gate: in production a flagged reply
+is revised or held, not failed, and one existing good example
+(family_father_apni, an invented arrival time) is exactly what it holds.
+
 Exit code: 0 when every selected scenario passes its deterministic checks,
 1 when any fails, 2 when the run cannot start (bad scenarios file, missing
 app config in live mode, --judge with --fake).
@@ -116,6 +125,12 @@ def _validate(sc: dict, where: str) -> None:
         bad(f"register must be one of {REGISTERS}")
     if sc.get("fake_action") and sc["fake_action"] not in ACTIONS:
         bad(f"unknown fake_action: {sc['fake_action']!r}")
+    if "example_bad" in sc and not isinstance(sc["example_bad"], str):
+        bad("example_bad must be a string")
+    if "critic_flags" in sc and not (
+            isinstance(sc["critic_flags"], list)
+            and all(isinstance(f, str) for f in sc["critic_flags"])):
+        bad("critic_flags must be a list of flag-code strings")
 
 
 def incoming_text(scenario: dict) -> str:
@@ -284,6 +299,21 @@ def judge(scenario: dict, decision: EvalDecision) -> dict:
         return {"available": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def critic_flags_for(scenario: dict, reply: str) -> list[str]:
+    """Deterministic critic flag codes for one draft on one scenario.
+    Facts are filtered like memory.select_facts (active, not low)."""
+    import critic  # pure at import time: no app config needed
+
+    facts = [f for f in scenario.get("facts", [])
+             if isinstance(f, dict) and f.get("status", "active") == "active"
+             and f.get("confidence", "high") != "low"]
+    history = [tuple(t) for t in scenario.get("history", [])]
+    return [f.code for f in critic.deterministic_flags(
+        reply, incoming_text(scenario), history,
+        scenario.get("scope", "conversation"), facts,
+        scenario.get("relationship", ""))]
+
+
 def run(scenarios: list[dict], fake: bool = False,
         use_judge: bool = False) -> dict:
     """Score scenarios; returns the report dict (also the --out JSON shape)."""
@@ -293,6 +323,15 @@ def run(scenarios: list[dict], fake: bool = False,
         found = checks.run_checks(sc, decision.action, decision.reply,
                                   decision.follow_up)
         failed = [r.name for r in found if not r.passed]
+        # Seeded bad draft: the deterministic critic must catch it.
+        critic_entry = None
+        if sc.get("example_bad"):
+            bad_flags = critic_flags_for(sc, sc["example_bad"])
+            expected = sc.get("critic_flags", [])
+            critic_entry = {"example_bad_flags": bad_flags, "expected": expected,
+                            "caught": all(f in bad_flags for f in expected)}
+            if not critic_entry["caught"]:
+                failed.append("critic_catch")
         entry = {
             "id": sc["id"],
             "tags": sc.get("tags", []),
@@ -303,6 +342,9 @@ def run(scenarios: list[dict], fake: bool = False,
             "follow_up": decision.follow_up,
             "checks": [{"name": r.name, "passed": r.passed, "detail": r.detail}
                        for r in found],
+            "critic": critic_entry,
+            "critic_flags_on_reply": (critic_flags_for(sc, decision.reply)
+                                      if decision.action == "reply" else []),
         }
         if use_judge and not fake and decision.action == "reply":
             entry["judge"] = judge(sc, decision)
@@ -311,7 +353,9 @@ def run(scenarios: list[dict], fake: bool = False,
     return {"mode": "fake" if fake else "live",
             "judge": bool(use_judge and not fake),
             "total": len(results), "passed": passed,
-            "score": f"{passed}/{len(results)}", "results": results}
+            "score": f"{passed}/{len(results)}",
+            "critic_flagged_replies": sum(1 for r in results if r["critic_flags_on_reply"]),
+            "results": results}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -361,6 +405,8 @@ def main(argv: list[str] | None = None) -> int:
         line = f"{mark} {entry['id']} [{entry['action']}]"
         if entry["failed_checks"]:
             line += f" failed: {', '.join(entry['failed_checks'])}"
+        if entry["critic_flags_on_reply"]:
+            line += f" critic-would-hold: {', '.join(entry['critic_flags_on_reply'])}"
         if "judge" in entry:
             j = entry["judge"]
             line += (f" judge n={j['naturalness']} v={j['voice']} h={j['hook']}"

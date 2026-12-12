@@ -5,7 +5,7 @@ import { formatMs, timeAgo, useNow } from "@/lib/format";
 import { useLive } from "@/lib/live";
 import { cn } from "@/lib/utils";
 import { useOpenEvent } from "@/router";
-import { ChannelIcon, PlatformTag, senderName, StatusBadge } from "./status";
+import { ChannelIcon, CriticBadge, PlatformTag, senderName, StatusBadge } from "./status";
 
 export function EventList({ events, dense }: { events: AgentEvent[]; dense?: boolean }) {
   const now = useNow();
@@ -41,6 +41,7 @@ export function EventList({ events, dense }: { events: AgentEvent[]; dense?: boo
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1.5 self-center">
                   <StatusBadge status={e.status} />
+                  <CriticBadge event={e} />
                   {!dense && e.latency_ms != null && <span className="text-[11px] text-ink-3 tabular">{formatMs(e.latency_ms)}</span>}
                 </div>
                 <ChevronRight className="size-4 shrink-0 self-center text-ink-3 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />

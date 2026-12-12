@@ -12,6 +12,7 @@ import logging
 import time
 
 import bus
+import critic
 import db
 from agent import TOPICS, Decision
 
@@ -36,6 +37,10 @@ def settings() -> dict:
         "voice_enabled": db.get_setting("voice_enabled", "true") == "true",
         "digest_enabled": db.get_setting("digest_enabled", "true") == "true",
         "digest_hour": int(db.get_setting("digest_hour", "21")),
+        # Self-check critic (Phase 3): off by default, personal DMs first,
+        # LLM calls capped per day. See critic.py.
+        **critic.settings(),
+        "critic_llm_calls_today": critic.llm_calls_today(),
     }
 
 
@@ -60,11 +65,19 @@ def save(values: dict) -> dict:
     for key in ("memory_enabled", "memory2_enabled", "voice_enabled", "digest_enabled"):
         if key in values:
             db.set_setting(key, "true" if values[key] else "false")
+    critic.save(values)
     return settings()
 
 
-def may_send(decision: Decision, mode: str, ev: dict) -> tuple[bool, str | None]:
-    """Whether the agent may carry out a reply/hide itself. Returns (send, note for the owner)."""
+def may_send(decision: Decision, mode: str, ev: dict,
+             critic_verdict: str | None = None) -> tuple[bool, str | None]:
+    """Whether the agent may carry out a reply/hide itself. Returns (send, note for the owner).
+
+    A critic "escalate" verdict (Phase 3) forces owner review regardless of
+    trust rule or mode; "ok"/"revised" leave the normal rules in charge.
+    """
+    if critic_verdict == "escalate":
+        return False, "The self-check held this reply for you."
     if mode == "dry_run":
         return False, None
     cfg = settings()

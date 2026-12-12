@@ -7,7 +7,8 @@ instead of vibes. Run everything from `fb_agent/`.
 
 ```bash
 python -m evals.run --fake            # offline, no key: harness check only
-python -m evals.run                   # live: agent.decide per scenario (~61 calls)
+python -m evals.run                   # live: agent.decide per scenario (~69 calls)
+python -m evals.run --fake --only critic  # seeded bad drafts the critic must catch
 python -m evals.run --judge           # live + LLM judge scores (advisory)
 python -m evals.run --only register   # one tag
 python -m evals.run --out results.json
@@ -48,7 +49,14 @@ with `incoming` as the placeholder, e.g. `"[voice message]"`),
 superseded/done/expired facts are withheld, so a case can prove they are not
 asserted. `example_good` (a reply that should pass; the fake returns it), optional
 `fake_action`/`fake_reply`/`fake_follow_up` when the good outcome is not a
-plain reply, and `checks`.
+plain reply, and `checks`. Critic cases (tag `critic`) also carry
+`example_bad` (a seeded bad draft) and `critic_flags` (deterministic flag
+codes `critic.deterministic_flags` must raise on it — repeat/register,
+commitment, assistant-speak, length, fact contradiction, unconfirmed fact).
+That catch gates pass/fail in both modes; the critic's flags on the actual
+decision reply are reported (`critic-would-hold: …`, `critic_flagged_replies`
+in `--out` JSON) but do not gate, because in production a flagged reply is
+revised or held for the owner, not failed.
 
 Coverage: Banglish small talk (incl. the exact screenshot exchange that
 motivated the conversation playbook), register tui/tumi/apni, dry-reply
@@ -60,8 +68,13 @@ withholding, nickname/joke pinning, open-loop/promise follow-ups — tag `memory
 voice-note and image content, sticker,
 plan/money commitment traps, "tumi ki bot?", Bangla script, English.
 
-Grow the set from shadow data (roadmap 3.4): owner-edited drafts become new
-cases, with the sent text as `example_good`.
+Grow the set from shadow data (roadmap 3.4): `GET /api/shadow/export`
+(login required) returns candidate scenarios from owner-edited drafts and
+critic revisions — `example_bad` is the draft that was wrong, `example_good`
+is what was sent, `critic_flags` shows what the deterministic critic raises
+on the bad draft today. Review each candidate (checks/tags especially) and
+paste the lines worth keeping into `scenarios.jsonl`; nothing is added
+automatically.
 
 ## Checks (`checks.py`)
 
