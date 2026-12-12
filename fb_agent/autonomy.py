@@ -38,9 +38,19 @@ def settings() -> dict:
 
 
 def save(values: dict) -> dict:
+    """Save owner-chosen settings. A trust level the owner sets by hand is
+    remembered as manual: learn_from_edits will not override it. Setting a
+    topic back to 'default' hands it back to learning."""
     if "trust" in values:
         trust = {t: r for t, r in values["trust"].items() if t in TOPICS and r in RULES}
         db.set_setting("trust", json.dumps(trust))
+        manual = _manual_trust()
+        for topic, rule in trust.items():
+            if rule == "default":
+                manual.pop(topic, None)
+            else:
+                manual[topic] = time.time()
+        db.set_setting("trust_manual", json.dumps(manual))
     if "rate_limit_per_hour" in values:
         db.set_setting("rate_limit_per_hour", str(max(0, min(int(values["rate_limit_per_hour"]), 100))))
     if "digest_hour" in values:
@@ -75,14 +85,32 @@ def may_send(decision: Decision, mode: str, ev: dict) -> tuple[bool, str | None]
 
 EDIT_MIN_SAMPLES = 5
 EDIT_RATE = 0.5
+EDIT_WINDOW_DAYS = 90  # only recent rewrites teach; ancient history must not re-flip a topic
+
+
+def _manual_trust() -> dict:
+    try:
+        manual = json.loads(db.get_setting("trust_manual", "{}") or "{}")
+    except ValueError:
+        return {}
+    return manual if isinstance(manual, dict) else {}
 
 
 def learn_from_edits() -> list[str]:
-    """Topics the owner keeps rewriting become 'review' automatically. Returns the changed topics."""
-    edits, agent = db.topic_edit_stats()
+    """Topics the owner keeps rewriting become 'review' automatically. Returns the changed topics.
+
+    The rate is rewrites / agent-drafted replies (see db.topic_edit_stats),
+    over the last EDIT_WINDOW_DAYS only, and a trust level the owner set by
+    hand is never overridden — otherwise un-learning a topic in Settings
+    would silently re-flip on the next edit, forever.
+    """
+    edits, drafted = db.topic_edit_stats(since=time.time() - EDIT_WINDOW_DAYS * 86400)
     trust = dict(settings()["trust"])
+    manual = _manual_trust()
     changed = []
-    for topic, n in agent.items():
+    for topic, n in drafted.items():
+        if topic in manual and trust.get(topic) != "default":
+            continue  # the owner decided this one themselves
         if n >= EDIT_MIN_SAMPLES and edits.get(topic, 0) / n >= EDIT_RATE and trust.get(topic) != "review":
             trust[topic] = "review"
             changed.append(topic)

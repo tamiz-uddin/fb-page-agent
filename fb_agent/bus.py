@@ -5,6 +5,9 @@ loop with call_soon_threadsafe.
 """
 import asyncio
 import json
+import logging
+
+log = logging.getLogger("fb_agent.bus")
 
 _loop: asyncio.AbstractEventLoop | None = None
 _subscribers: set[asyncio.Queue] = set()
@@ -34,14 +37,23 @@ def _deliver(message: str) -> None:
 
 
 def publish(kind: str, data: dict) -> None:
-    message = json.dumps({"type": kind, "data": data})
-    if _loop is None:
+    # Live updates are best-effort: a bad payload or a closed loop must never
+    # fail the request/webhook that published it.
+    try:
+        message = json.dumps({"type": kind, "data": data})
+    except (TypeError, ValueError) as exc:
+        log.warning("Dropping unserialisable %s update: %s", kind, type(exc).__name__)
+        return
+    if _loop is None or _loop.is_closed():
         return
     try:
         running = asyncio.get_running_loop()
     except RuntimeError:
         running = None
-    if running is _loop:
-        _deliver(message)
-    else:
-        _loop.call_soon_threadsafe(_deliver, message)
+    try:
+        if running is _loop:
+            _deliver(message)
+        else:
+            _loop.call_soon_threadsafe(_deliver, message)
+    except RuntimeError:
+        pass  # loop closed between the check and the call

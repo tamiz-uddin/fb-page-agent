@@ -3,7 +3,7 @@ import { Brain } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/misc";
+import { QueryError, Skeleton } from "@/components/ui/misc";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { api, type AssistantSettings, type TrustRule } from "@/lib/api";
@@ -20,7 +20,17 @@ export function AssistantCard() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: keys.assistant, queryFn: api.assistant });
   const save = useMutation({
-    mutationFn: (body: Partial<AssistantSettings>) => api.saveAssistant(body),
+    // The backend replaces the whole trust map, so a trust change is merged into a
+    // freshly fetched copy — otherwise it would undo "learned from your edits" changes
+    // made since this card loaded. Other fields are already partial updates.
+    mutationFn: async (body: Partial<AssistantSettings> & { trustChange?: [string, TrustRule] }) => {
+      const { trustChange, ...rest } = body;
+      if (!trustChange) return api.saveAssistant(rest);
+      const fresh = await api.assistant();
+      qc.setQueryData(keys.assistant, fresh);
+      const [topic, rule] = trustChange;
+      return api.saveAssistant({ ...rest, trust: { ...fresh.trust, [topic]: rule } });
+    },
     onSuccess: (s) => { qc.setQueryData(keys.assistant, s); toast.success("Saved"); },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -30,7 +40,12 @@ export function AssistantCard() {
     <Card>
       <CardHeader title="Assistant" icon={<Brain />}
         subtitle="How much the agent may do on its own, what it remembers, and the daily summary." />
-      {!s ? <div className="space-y-3 p-5"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-40 w-full" /></div> : (
+      {q.isError && !s ? (
+        <div className="p-5">
+          <QueryError title="Couldn't load assistant settings" error={q.error}
+            retrying={q.isFetching} onRetry={() => q.refetch()} />
+        </div>
+      ) : !s ? <div className="space-y-3 p-5"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-40 w-full" /></div> : (
         <div className="grid gap-8 p-5 lg:grid-cols-2">
           <div>
             <p className="text-sm font-medium">Trust per topic</p>
@@ -43,33 +58,35 @@ export function AssistantCard() {
                 <li key={topic} className="flex items-center justify-between gap-3 px-3 py-1.5">
                   <span className="text-sm capitalize text-ink-2">{topic}</span>
                   <Select label={`Trust for ${topic}`} value={rule} options={RULES} className="h-8 w-40 text-xs"
-                    onChange={(v) => save.mutate({ trust: { ...s.trust, [topic]: v } })} />
+                    disabled={save.isPending}
+                    onChange={(v) => save.mutate({ trustChange: [topic, v] })} />
                 </li>
               ))}
             </ul>
           </div>
           <div className="space-y-6">
             <Row label="Remember people" hint="Keep a summary and facts about each person from direct messages.">
-              <OnOff value={s.memory_enabled} label="Remember people" onChange={(v) => save.mutate({ memory_enabled: v })} />
+              <OnOff value={s.memory_enabled} label="Remember people" disabled={save.isPending} onChange={(v) => save.mutate({ memory_enabled: v })} />
             </Row>
             <Row label="Write in my voice" hint="Use your style profile and past replies (see Training).">
-              <OnOff value={s.voice_enabled} label="Write in my voice" onChange={(v) => save.mutate({ voice_enabled: v })} />
+              <OnOff value={s.voice_enabled} label="Write in my voice" disabled={save.isPending} onChange={(v) => save.mutate({ voice_enabled: v })} />
             </Row>
             <Row label="Automatic replies per person per hour" hint="Above this, replies wait for you. 0 means no limit.">
               <form onSubmit={(e) => {
                 e.preventDefault();
                 const n = Number(new FormData(e.currentTarget).get("limit"));
-                if (Number.isInteger(n) && n >= 0 && n <= 100) save.mutate({ rate_limit_per_hour: n });
+                if (!save.isPending && Number.isInteger(n) && n >= 0 && n <= 100) save.mutate({ rate_limit_per_hour: n });
               }}>
                 <Label htmlFor="rate-limit" className="sr-only">Automatic replies per person per hour</Label>
-                <Input id="rate-limit" name="limit" type="number" min={0} max={100} defaultValue={s.rate_limit_per_hour}
+                <Input id="rate-limit" name="limit" type="number" min={0} max={100} disabled={save.isPending} defaultValue={s.rate_limit_per_hour}
                   key={s.rate_limit_per_hour} className="w-20" onBlur={(e) => e.currentTarget.form?.requestSubmit()} />
               </form>
             </Row>
             <Row label="Daily summary on Telegram" hint="What came in, what was handled, and what is waiting (server time).">
               <div className="flex items-center gap-2">
-                <OnOff value={s.digest_enabled} label="Daily summary" onChange={(v) => save.mutate({ digest_enabled: v })} />
+                <OnOff value={s.digest_enabled} label="Daily summary" disabled={save.isPending} onChange={(v) => save.mutate({ digest_enabled: v })} />
                 <Select label="Summary time" value={String(s.digest_hour)} options={HOURS} className="h-8 w-24 text-xs"
+                  disabled={save.isPending}
                   onChange={(v) => save.mutate({ digest_hour: Number(v) })} />
               </div>
             </Row>
@@ -96,9 +113,11 @@ function Row({ label, hint, children }: { label: string; hint: string; children:
   );
 }
 
-function OnOff({ value, onChange, label }: { value: boolean; onChange: (v: boolean) => void; label: string }) {
+function OnOff({ value, onChange, label, disabled }: {
+  value: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean;
+}) {
   return (
-    <Segmented label={label} value={value ? "on" : "off"} onChange={(v) => onChange(v === "on")}
+    <Segmented label={label} value={value ? "on" : "off"} disabled={disabled} onChange={(v) => onChange(v === "on")}
       options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
   );
 }

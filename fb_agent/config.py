@@ -4,6 +4,7 @@ Secrets are never hardcoded: copy .env.example to .env and fill it in.
 """
 import os
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
 
@@ -75,7 +76,20 @@ class Settings:
         # Empty: a local SQLite file at DATABASE_PATH (development and tests).
         self.database_url = os.environ.get("DATABASE_URL", "").strip()
         # Stored messages and comments are deleted after this many days (0 = keep forever).
-        self.retention_days = int(os.environ.get("RETENTION_DAYS", "30"))
+        try:
+            self.retention_days = int(os.environ.get("RETENTION_DAYS", "30"))
+        except ValueError:
+            raise RuntimeError("RETENTION_DAYS must be a whole number of days") from None
+        # Times shown to / reasoned about by the agent use this timezone, not the
+        # server's (a VPS is often UTC). An unknown name falls back safely
+        # instead of stopping the server from starting.
+        self.timezone = os.environ.get("AGENT_TIMEZONE", "").strip() or "Asia/Dhaka"
+        try:
+            self.tzinfo = ZoneInfo(self.timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            self.timezone = "Asia/Dhaka"
+            self.tzinfo = ZoneInfo(self.timezone)
+        self.agent_timezone = self.timezone  # alias matching the env var name
         # Public address, e.g. https://agent.tamiz.pro (links in the data deletion callback). Optional.
         self.public_url = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
 

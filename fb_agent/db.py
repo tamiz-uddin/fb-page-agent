@@ -46,7 +46,7 @@ events = sa.Table(
     sa.Column("updated_at", sa.Double, nullable=False),
     sa.Column("platform", sa.String(20), nullable=False, server_default="facebook"),  # facebook | instagram
     sa.Column("channel", sa.String(20), nullable=False),          # dm | comment
-    sa.Column("external_id", sa.String(255), nullable=False, unique=True),  # message mid or comment id
+    sa.Column("external_id", sa.String(255), nullable=False),  # message mid or comment id (unique per platform, below)
     sa.Column("sender_id", sa.String(64)),
     sa.Column("sender_name", sa.String(255)),
     sa.Column("post_id", sa.String(128)),
@@ -63,12 +63,13 @@ events = sa.Table(
     sa.Column("topic", sa.String(40)),       # category chosen by the agent
     sa.Column("confidence", sa.String(10)),  # high | medium | low
     sa.Column("emotion", sa.String(20)),     # the person's main feeling, as read by the agent
-    sa.Column("send_at", sa.Float),          # when a waiting reply goes out
+    sa.Column("send_at", sa.Double),         # when a waiting reply goes out (epoch; Float is float32 on PG)
     sa.Column("follow_up", sa.Boolean),      # the waiting reply is a holding reply (becomes follow_up)
     sa.Index("idx_events_created", "created_at"),
     sa.Index("idx_events_status", "status"),
     sa.Index("idx_events_sender", "sender_id"),
     sa.Index("idx_events_platform", "platform"),
+    sa.UniqueConstraint("platform", "external_id", name="uq_events_platform_external"),
     sqlite_autoincrement=True,  # never reuse ids: the dashboard orders by id
 )
 
@@ -93,7 +94,7 @@ contacts = sa.Table(
     sa.Column("notes", sa.Text, nullable=False, server_default=""),     # written by the owner
     sa.Column("summary", sa.Text, nullable=False, server_default=""),   # written by the assistant
     sa.Column("relationship", sa.String(20), nullable=False, server_default=""),  # partner | family | friend | colleague | other | ""
-    sa.Column("paused_until", sa.Float),                # while set and in the future, the owner handles this person
+    sa.Column("paused_until", sa.Double),               # epoch; while in the future, the owner handles this person
     sa.Column("updated_at", sa.Double, nullable=False),
     sa.Column("profile_checked_at", sa.Double),                          # last public-profile lookup
     sa.UniqueConstraint("platform", "sender_id", name="uq_contacts_sender"),
@@ -118,6 +119,7 @@ POST_PENDING = "pending"      # waiting for the owner's approval
 POST_SCHEDULED = "scheduled"  # approved, published at scheduled_at by the server
 POST_PUBLISHED = "published"
 POST_FAILED = "failed"
+POST_PUBLISHING = "publishing"  # claimed for publishing right now (persisted before the API call)
 
 posts = sa.Table(
     "posts",
@@ -260,7 +262,7 @@ def _select_event(conn, event_id: int) -> dict | None:
 
 
 def insert_event(**fields) -> dict | None:
-    """Insert a new event. Returns None if external_id was already seen (Meta retry)."""
+    """Insert a new event. Returns None if (platform, external_id) was already seen (Meta retry)."""
     now = time.time()
     fields = {"created_at": now, "updated_at": now, **fields}
     try:
@@ -279,6 +281,28 @@ def update_event(event_id: int, **fields) -> dict | None:
     with _tx() as conn:
         conn.execute(sa.update(events).where(events.c.id == event_id).values(**fields))
         return _select_event(conn, event_id)
+
+
+def update_event_if(event_id: int, statuses: tuple[str, ...], **fields) -> dict | None:
+    """Atomically update an event only while it is in one of `statuses` (compare-and-swap).
+
+    Returns the updated row, or None when another actor already moved it — the
+    guard that stops two concurrent approvals sending/publishing twice.
+    """
+    fields["updated_at"] = time.time()
+    unknown = set(fields) - set(COLUMNS)
+    if unknown:
+        raise ValueError(f"Unknown columns: {unknown}")
+    with _tx() as conn:
+        if not conn.execute(sa.update(events).where(events.c.id == event_id, events.c.status.in_(statuses))
+                            .values(**fields)).rowcount:
+            return None
+        return _select_event(conn, event_id)
+
+
+def claim_event(event_id: int, statuses: tuple[str, ...], to_status: str = SENDING, **fields) -> dict | None:
+    """Claim an event for an external action by moving it to `to_status` atomically."""
+    return update_event_if(event_id, statuses, status=to_status, **fields)
 
 
 def get_event(event_id: int) -> dict | None:
@@ -428,11 +452,19 @@ def purge_older_than(days: int) -> int:
     if days <= 0:
         return 0
     cutoff = time.time() - days * 86400
+    now = time.time()
+    # Never purge a person the owner wrote notes about, or one currently paused:
+    # retention is for forgotten contacts, not for the owner's own records.
+    stale_where = (
+        (contacts.c.last_seen < cutoff)
+        & sa.or_(contacts.c.notes.is_(None), sa.func.trim(contacts.c.notes) == "")
+        & sa.or_(contacts.c.paused_until.is_(None), contacts.c.paused_until <= now)
+    )
     with _tx() as conn:
         removed = conn.execute(sa.delete(events).where(events.c.created_at < cutoff)).rowcount
-        stale = sa.select(contacts.c.id).where(contacts.c.last_seen < cutoff)
+        stale = sa.select(contacts.c.id).where(stale_where)
         conn.execute(sa.delete(facts).where(facts.c.contact_id.in_(stale)))
-        conn.execute(sa.delete(contacts).where(contacts.c.last_seen < cutoff))
+        conn.execute(sa.delete(contacts).where(stale_where))
         return removed
 
 
@@ -528,6 +560,16 @@ def update_plan_step(step_id: int, **fields) -> dict | None:
         return _row(conn.execute(sa.select(plan_steps).where(plan_steps.c.id == step_id)).first())
 
 
+def update_plan_step_if(step_id: int, statuses: tuple[str, ...], **fields) -> dict | None:
+    """Atomically update a plan step only while it is in one of `statuses` (claim before running)."""
+    with _tx() as conn:
+        if not conn.execute(sa.update(plan_steps).where(plan_steps.c.id == step_id,
+                                                        plan_steps.c.status.in_(statuses))
+                            .values(updated_at=time.time(), **fields)).rowcount:
+            return None
+        return _row(conn.execute(sa.select(plan_steps).where(plan_steps.c.id == step_id)).first())
+
+
 def edited_events(limit: int = 100) -> list[dict]:
     """Events where the owner sent something different from the agent's draft (draft = the proposal)."""
     with _tx() as conn:
@@ -535,35 +577,64 @@ def edited_events(limit: int = 100) -> list[dict]:
             sa.select(events).where(events.c.draft.is_not(None)).order_by(events.c.id.desc()).limit(limit))]
 
 
-def topic_edit_stats() -> tuple[dict, dict]:
-    """(owner edits per topic, agent replies per topic) — to learn which topics the owner keeps rewriting."""
+def topic_edit_stats(since: float | None = None) -> tuple[dict, dict]:
+    """(owner rewrites per topic, agent-drafted replies per topic) for learn-from-edits.
+
+    The denominator counts every reply the agent drafted that reached an outcome:
+    sent as-is by the agent (handled_by='agent'), sent as a holding reply, approved
+    unchanged by the owner, or rewritten by the owner (draft set). Counting only
+    rows still handled_by='agent' inverted the metric: each rewrite left the
+    denominator, so rewriting everything made it zero and the topic never flipped.
+    Only decided outcomes count (sent/follow_up); undecided drafts do not.
+    """
+    stmt = (sa.select(events.c.topic, events.c.draft, events.c.handled_by)
+            .where(events.c.topic.is_not(None), events.c.action == "reply",
+                   events.c.status.in_((SENT, FOLLOW_UP))))
+    if since is not None:
+        stmt = stmt.where(events.c.updated_at >= since)
     with _tx() as conn:
-        rows = conn.execute(sa.select(events.c.topic, events.c.draft, events.c.handled_by)
-                            .where(events.c.topic.is_not(None), events.c.action == "reply")).all()
+        rows = conn.execute(stmt).all()
     edits: dict[str, int] = {}
-    agent: dict[str, int] = {}
+    drafted: dict[str, int] = {}
     for topic, draft, handled_by in rows:
-        if handled_by == "agent":
-            agent[topic] = agent.get(topic, 0) + 1
-        elif handled_by and draft:
-            edits[topic] = edits.get(topic, 0) + 1
-    return edits, agent
+        if handled_by == "agent" or draft:
+            drafted[topic] = drafted.get(topic, 0) + 1
+            if draft and handled_by != "agent":
+                edits[topic] = edits.get(topic, 0) + 1
+        elif handled_by:
+            # Owner sent the agent's proposal unchanged (approved draft: action is
+            # still 'reply', no draft kept). Owner-written replies to escalations
+            # keep action='escalate', so they are not counted here.
+            drafted[topic] = drafted.get(topic, 0) + 1
+    return edits, drafted
 
 
 def agent_replies_since(platform: str, sender_id: str, since: float) -> int:
+    """Automatic replies to one person since `since`, for the per-person rate limit.
+
+    Counts holding replies (follow_up) and replies already queued/being sent
+    (waiting/sending) too: counting only sent/hidden let a burst of queued or
+    holding replies sail past the limit.
+    """
     with _tx() as conn:
         return conn.execute(
             sa.select(sa.func.count()).where(
                 events.c.platform == platform, events.c.sender_id == sender_id, events.c.handled_by == "agent",
-                events.c.status.in_((SENT, HIDDEN)), events.c.updated_at >= since,
+                events.c.status.in_((SENT, HIDDEN, FOLLOW_UP, WAITING, SENDING)),
+                events.c.updated_at >= since,
             )
         ).scalar_one()
 
 
 def errors_since(since: float) -> int:
+    """Failed sends since `since`, for the circuit breaker. Unsupported actions
+    (e.g. hiding an Instagram comment) are not send failures and never count."""
     with _tx() as conn:
         return conn.execute(
-            sa.select(sa.func.count()).where(events.c.status == ERROR, events.c.updated_at >= since)
+            sa.select(sa.func.count()).where(
+                events.c.status == ERROR, events.c.updated_at >= since,
+                sa.or_(events.c.error.is_(None), ~events.c.error.like("Unsupported:%")),
+            )
         ).scalar_one()
 
 
@@ -637,6 +708,42 @@ def list_contacts(q: str | None = None, tag: str | None = None, limit: int = 100
     stmt = stmt.order_by(contacts.c.last_seen.desc()).limit(max(1, min(limit, 500)))
     with _tx() as conn:
         return [dict(r._mapping) for r in conn.execute(stmt)]
+
+
+def proactive_candidates(limit: int = 50) -> list[dict]:
+    """People worth considering for a proactive message, longest-silent first.
+
+    Close relationships come first, then silence — taking the most recent
+    contacts (the old behaviour) cut exactly the long-silent people this
+    feature exists for. People known only from comments are excluded: their
+    author id is not a DM id, so a proactive DM draft could never be sent.
+    (A contact with no stored events is kept: nothing proves they are
+    comment-only.)
+    """
+    dm = sa.exists().where(events.c.platform == contacts.c.platform,
+                           events.c.sender_id == contacts.c.sender_id, events.c.channel == "dm")
+    any_event = sa.exists().where(events.c.platform == contacts.c.platform,
+                                  events.c.sender_id == contacts.c.sender_id)
+    close = sa.case((contacts.c.relationship.in_(("partner", "family", "friend")), 0), else_=1)
+    stmt = (sa.select(contacts).where(sa.or_(dm, ~any_event))
+            .order_by(close, contacts.c.last_seen.asc()).limit(max(1, min(limit, 500))))
+    with _tx() as conn:
+        return [dict(r._mapping) for r in conn.execute(stmt)]
+
+
+def contact_channels(platform: str, sender_id: str) -> set[str]:
+    """Which channels this person has ever been seen on ('dm' and/or 'comment')."""
+    with _tx() as conn:
+        return {r[0] for r in conn.execute(sa.select(events.c.channel).where(
+            events.c.platform == platform, events.c.sender_id == sender_id).distinct())}
+
+
+def open_proactive_draft(platform: str, sender_id: str) -> dict | None:
+    """An unsent proactive draft for this person, if one already exists."""
+    with _tx() as conn:
+        return _row(conn.execute(sa.select(events).where(
+            events.c.platform == platform, events.c.sender_id == sender_id, events.c.status == DRAFT,
+            events.c.external_id.like("proactive:%")).order_by(events.c.id.desc())).first())
 
 
 CONTACT_EDITABLE = {"name", "tags", "notes", "summary", "relationship", "paused_until", "profile_checked_at"}
@@ -724,6 +831,18 @@ def update_post(post_id: int, **fields) -> dict | None:
         return _row(conn.execute(sa.select(posts).where(posts.c.id == post_id)).first())
 
 
+def update_post_if(post_id: int, statuses: tuple[str, ...], **fields) -> dict | None:
+    """Atomically update a post only while it is in one of `statuses` (claim before publishing)."""
+    unknown = set(fields) - POST_EDITABLE
+    if unknown:
+        raise ValueError(f"Unknown post fields: {unknown}")
+    with _tx() as conn:
+        if not conn.execute(sa.update(posts).where(posts.c.id == post_id, posts.c.status.in_(statuses))
+                            .values(updated_at=time.time(), **fields)).rowcount:
+            return None
+        return _row(conn.execute(sa.select(posts).where(posts.c.id == post_id)).first())
+
+
 def list_posts(status: list[str] | None = None, limit: int = 200) -> list[dict]:
     stmt = sa.select(posts)
     if status:
@@ -738,14 +857,19 @@ def claim_due_posts(now: float) -> list[dict]:
     with _tx() as conn:
         due = [dict(r._mapping) for r in conn.execute(
             sa.select(posts).where(posts.c.status == POST_SCHEDULED, posts.c.scheduled_at <= now))]
-        for p in due:
-            conn.execute(sa.update(posts).where(posts.c.id == p["id"]).values(status="publishing", updated_at=now))
-        return due
+        claimed = []
+        for p in due:  # claim each atomically: a second loop/approval must not publish it too
+            if conn.execute(sa.update(posts).where(posts.c.id == p["id"], posts.c.status == POST_SCHEDULED)
+                            .values(status=POST_PUBLISHING, updated_at=now)).rowcount:
+                claimed.append({**p, "status": POST_PUBLISHING})
+        return claimed
 
 
 def delete_post(post_id: int) -> bool:
+    """Delete a studio post. A post being published right now is never deleted under the publisher."""
     with _tx() as conn:
-        return conn.execute(sa.delete(posts).where(posts.c.id == post_id)).rowcount > 0
+        return conn.execute(sa.delete(posts).where(posts.c.id == post_id,
+                                                   posts.c.status != POST_PUBLISHING)).rowcount > 0
 
 
 def claim_due_replies(now: float) -> list[dict]:
@@ -756,8 +880,8 @@ def claim_due_replies(now: float) -> list[dict]:
         taken = []
         for ev in due:
             if conn.execute(sa.update(events).where(events.c.id == ev["id"], events.c.status == WAITING)
-                            .values(status=SENDING)).rowcount:
-                taken.append({**ev, "status": SENDING})
+                            .values(status=SENDING, updated_at=now)).rowcount:
+                taken.append({**ev, "status": SENDING, "updated_at": now})
         return taken
 
 
@@ -765,7 +889,27 @@ def take_waiting(event_id: int) -> bool:
     """Move one waiting reply to sending (the owner sends it now). False if it already left."""
     with _tx() as conn:
         return conn.execute(sa.update(events).where(events.c.id == event_id, events.c.status == WAITING)
-                            .values(status=SENDING)).rowcount > 0
+                            .values(status=SENDING, updated_at=time.time())).rowcount > 0
+
+
+def take_sending(event_id: int, claimed_at: float | None) -> dict | None:
+    """Take exclusive ownership of a 'sending' event for delivery.
+
+    The claim is the (status, updated_at) pair from when the event was claimed
+    out of 'waiting': the first deliver() bumps updated_at, so a second
+    deliver() with the same stale dict (or a concurrent one) gets None and
+    must not send again.
+    """
+    now = time.time()
+    if claimed_at is not None:
+        now = max(now, claimed_at + 0.001)
+    with _tx() as conn:
+        stmt = sa.update(events).where(events.c.id == event_id, events.c.status == SENDING)
+        if claimed_at is not None:
+            stmt = stmt.where(events.c.updated_at == claimed_at)
+        if not conn.execute(stmt.values(updated_at=now)).rowcount:
+            return None
+        return _select_event(conn, event_id)
 
 
 def waiting_events() -> list[dict]:
@@ -793,6 +937,43 @@ def release_stuck_sending() -> int:
     with _tx() as conn:
         return conn.execute(sa.update(events).where(events.c.status == SENDING).values(
             status=ERROR, error="Interrupted while sending. Check the conversation before sending again.")).rowcount
+
+
+def recover_stuck(max_age_seconds: float = 0, now: float | None = None) -> dict[str, int]:
+    """Unstick work interrupted by a crash/restart. Returns counts by kind.
+
+    - events left 'thinking' (decide() died, or the process did; Meta retries are
+      deduped, so without this they would never be looked at again) become
+      'escalated' for the owner;
+    - posts left 'publishing' become 'failed' (they may or may not be live:
+      the error says to check the Page before approving again);
+    - plan steps left 'running' become 'failed';
+    - replies left 'sending' become 'error' (same rule as release_stuck_sending).
+    With max_age_seconds=0 everything in those states is recovered (startup:
+    nothing from a previous process can still be running). Periodically, pass
+    an age so genuinely in-flight work is left alone.
+    """
+    now = time.time() if now is None else now
+    cutoff = now - max_age_seconds
+    counts = {"thinking": 0, "publishing": 0, "plan_steps": 0, "sending": 0}
+    with _tx() as conn:
+        counts["thinking"] = conn.execute(sa.update(events).where(
+            events.c.status == THINKING, events.c.updated_at <= cutoff).values(
+            status=ESCALATED, action="escalate", handled_by="agent", updated_at=now,
+            reason="Interrupted while the agent was deciding. Please handle this one yourself.",
+            error=None)).rowcount
+        counts["publishing"] = conn.execute(sa.update(posts).where(
+            posts.c.status == POST_PUBLISHING, posts.c.updated_at <= cutoff).values(
+            status=POST_FAILED, updated_at=now,
+            error="Interrupted while publishing. Check the Page before approving again: it may already be live.")).rowcount
+        counts["plan_steps"] = conn.execute(sa.update(plan_steps).where(
+            plan_steps.c.status == "running", plan_steps.c.updated_at <= cutoff).values(
+            status="failed", updated_at=now, error="Interrupted while running.")).rowcount
+        counts["sending"] = conn.execute(sa.update(events).where(
+            events.c.status == SENDING, events.c.updated_at <= cutoff).values(
+            status=ERROR, updated_at=now,
+            error="Interrupted while sending. Check the conversation before sending again.")).rowcount
+    return counts
 
 
 def get_setting(key: str, default: str | None = None) -> str | None:

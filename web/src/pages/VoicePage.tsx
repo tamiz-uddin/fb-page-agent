@@ -7,7 +7,7 @@ import { TrainingCard } from "@/components/app/TrainingCard";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/input";
-import { Alert, Empty, Skeleton } from "@/components/ui/misc";
+import { Alert, Empty, QueryError, Skeleton } from "@/components/ui/misc";
 import { Segmented } from "@/components/ui/segmented";
 import { api } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
@@ -81,18 +81,30 @@ export function VoicePage() {
         title="Training"
         subtitle="Teach the agent how to talk to people: what it handles, its personality, your rules and your voice."
         right={v && (
-          <Segmented label="Use my voice in replies" value={v.enabled ? "on" : "off"}
+          <Segmented label="Use my voice in replies" value={v.enabled ? "on" : "off"} disabled={save.isPending}
             onChange={(x) => save.mutate({ enabled: x === "on" })}
             options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
         )}
       />
       <div className="space-y-6 px-4 lg:px-8">
+        {voice.isError && (
+          <QueryError title="Couldn't load your voice profile" error={voice.error}
+            retrying={voice.isFetching} onRetry={() => voice.refetch()} />
+        )}
+        {pretraining.isError && (
+          <QueryError title="Couldn't load the pretraining pack" error={pretraining.error}
+            retrying={pretraining.isFetching} onRetry={() => pretraining.refetch()} />
+        )}
+        {examples.isError && (
+          <QueryError title="Couldn't load voice examples" error={examples.error}
+            retrying={examples.isFetching} onRetry={() => examples.refetch()} />
+        )}
         <TrainingCard />
         <h2 className="pt-2 text-sm font-semibold tracking-tight">Your voice</h2>
         <div className="grid gap-4 sm:grid-cols-3">
-          <Stat label="Examples to learn from (live + imported)" value={v?.examples} />
-          <Stat label="Drafts you rewrote" value={v?.edits} />
-          <Stat label="Profile last learned" value={v ? (v.learned_at ? timeAgo(v.learned_at) : "Never") : undefined} />
+          <Stat label="Examples to learn from (live + imported)" value={v?.examples ?? (voice.isError ? "—" : undefined)} />
+          <Stat label="Drafts you rewrote" value={v?.edits ?? (voice.isError ? "—" : undefined)} />
+          <Stat label="Profile last learned" value={v ? (v.learned_at ? timeAgo(v.learned_at) : "Never") : voice.isError ? "—" : undefined} />
         </div>
 
         <Card>
@@ -100,13 +112,16 @@ export function VoicePage() {
             subtitle="Sent to the model with every message. Learned automatically after every 10 new replies of yours; edit it freely."
             right={
               <div className="flex gap-2">
-                <Button size="sm" icon={<Sparkles />} onClick={() => learn.mutate()} loading={learn.isPending}>Learn now</Button>
-                <Button size="sm" variant="primary" icon={<Save />} disabled={!dirty}
+                <Button size="sm" icon={<Sparkles />} onClick={() => learn.mutate()} loading={learn.isPending}
+                  disabled={save.isPending || profile === null}>Learn now</Button>
+                <Button size="sm" variant="primary" icon={<Save />} disabled={!dirty || learn.isPending}
                   onClick={() => profile !== null && save.mutate({ profile })} loading={save.isPending}>Save</Button>
               </div>
             } />
           <div className="p-5">
-            {profile === null ? <Skeleton className="h-32 w-full" /> : (
+            {profile === null ? (voice.isError
+              ? <p className="text-sm text-ink-3">Nothing loaded — use Retry above.</p>
+              : <Skeleton className="h-32 w-full" />) : (
               <Textarea value={profile} onChange={(e) => setProfile(e.target.value)} rows={10} maxLength={4000}
                 aria-label="Style profile"
                 placeholder={"- Starts with \"Assalamualaikum\" or \"Hi bhai/apu\"\n- Replies in the customer's language; Banglish when they use it\n- One or two short sentences, no emoji\n- Ends with \"Dhonnobad\""}
@@ -121,7 +136,9 @@ export function VoicePage() {
             right={<Button size="sm" variant="primary" icon={<Save />} disabled={!packDirty}
               onClick={() => pack !== null && savePack.mutate(pack)} loading={savePack.isPending}>Save</Button>} />
           <div className="p-5">
-            {pack === null ? <Skeleton className="h-40 w-full" /> : (
+            {pack === null ? (pretraining.isError
+              ? <p className="text-sm text-ink-3">Nothing loaded — use Retry above.</p>
+              : <Skeleton className="h-40 w-full" />) : (
               <Textarea value={pack} onChange={(e) => setPack(e.target.value)} rows={16} maxLength={100_000}
                 aria-label="Pretraining pack (Markdown)"
                 className="font-mono text-[13px] leading-6" />
@@ -146,10 +163,12 @@ export function VoicePage() {
           <CardHeader title="Examples the agent learns from"
             subtitle="Replies you sent yourself, plus imported past chats. When you changed the agent's draft, its version is shown crossed out." />
           {examples.isLoading ? <div className="p-5"><Skeleton className="h-20 w-full" /></div>
-            : !examples.data?.length ? (
+            : !examples.data?.length ? (examples.isError ? (
+              <p className="px-5 py-4 text-sm text-ink-3">Nothing loaded — use Retry above.</p>
+            ) : (
               <Empty icon={<AudioLines />} title="No examples yet"
                 hint="Import a past chat above, or reply to a few messages yourself from the Inbox or Telegram. Each one becomes an example." />
-            ) : (
+            )) : (
               <ul className="divide-y divide-line">
                 {examples.data.map((e) => (
                   <li key={`${e.source}:${e.id}`} className="grid gap-2 px-5 py-3.5 text-sm md:grid-cols-[1fr_1fr_auto]">
@@ -163,8 +182,8 @@ export function VoicePage() {
                         {e.source === "import" ? "imported" : "live"}
                       </span>
                       {e.source === "import" && (
-                        <button aria-label="Delete example" title="Delete example"
-                          className="rounded p-1 text-ink-3 hover:bg-hover hover:text-critical"
+                        <button aria-label="Delete example" title="Delete example" disabled={removeExample.isPending}
+                          className="rounded p-1 text-ink-3 hover:bg-hover hover:text-critical disabled:pointer-events-none disabled:opacity-50"
                           onClick={() => removeExample.mutate(e.id)}><Trash2 className="size-4" /></button>
                       )}
                     </div>

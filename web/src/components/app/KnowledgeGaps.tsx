@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { QueryError } from "@/components/ui/misc";
 import { api, type KnowledgeGap } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 import { keys } from "@/lib/queries";
@@ -30,6 +31,12 @@ export function KnowledgeGaps({ onAdded }: { onAdded: (content: string) => void 
           ? `From messages handed to you in the last 14 days · checked ${timeAgo(data.data.generated_at)}`
           : "Finds questions the agent could not answer, so you can add the answer here."}
         right={<Button size="sm" icon={<RefreshCw />} loading={refresh.isPending} onClick={() => refresh.mutate()}>Find gaps</Button>} />
+      {data.isError && (
+        <div className="px-5 py-3.5">
+          <QueryError title="Couldn't load knowledge gaps" error={data.error}
+            retrying={data.isFetching} onRetry={() => data.refetch()} />
+        </div>
+      )}
       {list.length > 0 && (
         <ul className="divide-y divide-line">
           {list.map((g) => <GapRow key={g.question} gap={g} onAdded={onAdded} />)}
@@ -58,10 +65,10 @@ function GapRow({ gap, onAdded }: { gap: KnowledgeGap; onAdded: (content: string
         {gap.question} <span className="ml-1 text-xs font-normal text-ink-3">asked {gap.count}×</span>
       </p>
       {gap.example && <p className="text-xs text-ink-3">e.g. "{gap.example}"</p>}
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (answer.trim()) add.mutate(); }}>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (answer.trim() && !add.isPending) add.mutate(); }}>
         <Input value={answer} onChange={(e) => setAnswer(e.target.value)} maxLength={2000}
           placeholder="Your answer" aria-label={`Answer to: ${gap.question}`} />
-        <Button type="submit" size="md" icon={<Plus />} disabled={!answer.trim()} loading={add.isPending}>Add</Button>
+        <Button type="submit" size="md" icon={<Plus />} disabled={!answer.trim() || add.isPending} loading={add.isPending}>Add</Button>
       </form>
     </li>
   );

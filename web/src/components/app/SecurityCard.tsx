@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { CloseButton, Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label } from "@/components/ui/input";
-import { Alert, Skeleton } from "@/components/ui/misc";
+import { Alert, QueryError, Skeleton } from "@/components/ui/misc";
 import { api, type TwoFactorSetup } from "@/lib/api";
 import { keys } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -44,6 +44,12 @@ export function SecurityCard() {
           <Button variant="primary" size="sm" icon={<ShieldCheck />} onClick={() => setOpen("setup")}>Turn on</Button>
         ))}
       </div>
+      {status.isError && !status.data && (
+        <div className="px-5 pb-5">
+          <QueryError title="Couldn't load security status" error={status.error}
+            retrying={status.isFetching} onRetry={() => status.refetch()} />
+        </div>
+      )}
       {on && status.data && status.data.recovery_codes_left <= 2 && (
         <div className="px-5 pb-5">
           <Alert tone="warning">
@@ -98,7 +104,7 @@ function SetupFlow({ onDone }: { onDone: () => void }) {
   return (
     <>
       <DialogHeader title="Turn on two-step sign-in" description="After your password, you will also enter a code from an app on your phone." />
-      <form className="space-y-5 p-5" onSubmit={(e: FormEvent) => { e.preventDefault(); enable.mutate(); }}>
+      <form className="space-y-5 p-5" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!enable.isPending) enable.mutate(); }}>
         <ol className="space-y-5 text-sm">
           <li className="flex gap-4">
             <StepNo n={1} />
@@ -106,7 +112,8 @@ function SetupFlow({ onDone }: { onDone: () => void }) {
               <p className="font-medium">Scan this with an authenticator app</p>
               <p className="mt-0.5 text-xs text-ink-3">For example Google Authenticator, Microsoft Authenticator, 2FAS or a password manager.</p>
               {setup.isError ? (
-                <Alert className="mt-3">{setup.error.message}</Alert>
+                <QueryError className="mt-3" title="Couldn't start two-step setup" error={setup.error}
+                  retrying={setup.isFetching} onRetry={() => setup.refetch()} />
               ) : !setup.data ? (
                 <Skeleton className="mt-3 size-44" />
               ) : (
@@ -225,7 +232,7 @@ function CodePrompt<T>({ title, description, action, danger, run, onDone }: {
   return (
     <>
       <DialogHeader title={title} description={description} />
-      <form className="space-y-4 p-5" onSubmit={(e) => { e.preventDefault(); m.mutate(); }}>
+      <form className="space-y-4 p-5" onSubmit={(e) => { e.preventDefault(); if (!m.isPending) m.mutate(); }}>
         <div className="space-y-1.5">
           <Label htmlFor="confirm-code">Code</Label>
           <Input id="confirm-code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code"

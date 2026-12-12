@@ -88,6 +88,10 @@ function Sidebar() {
                       {to === "/inbox" && count > 0 && (
                         <span className="tabular rounded-full bg-warning/15 px-1.5 py-px text-[11px] font-semibold text-warning">{count}</span>
                       )}
+                      {to === "/inbox" && attention.isError && (
+                        <span className="rounded-full bg-critical/15 px-1.5 py-px text-[11px] font-semibold text-critical"
+                          title="Couldn't load how many conversations need you">!</span>
+                      )}
                     </Link>
                   </li>
                 );
@@ -128,7 +132,9 @@ function ModeSwitcher() {
         <span className={cn("size-2 rounded-full", mode ? MODE_DOT[mode] : "bg-line-strong")} />
         <span className="min-w-0 flex-1">
           <span className="block text-[11px] text-ink-3">Agent mode</span>
-          <span className="block truncate text-sm font-medium">{mode ? MODE_LABEL[mode] : "…"}</span>
+          <span className="block truncate text-sm font-medium">
+            {mode ? MODE_LABEL[mode] : settings.isError ? "Couldn't load" : "…"}
+          </span>
         </span>
         <ChevronsUpDown className="size-4 text-ink-3" />
       </DropdownTrigger>

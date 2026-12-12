@@ -80,9 +80,12 @@ def _env_config() -> LLMConfig:
 def _stored_key(provider: str, base_url: str) -> str:
     raw = db.get_setting(f"llm_key_{provider}")
     if raw:
-        data = json.loads(security.decrypt_secret(raw) or "{}")
-        if data.get("key") and data.get("host") == _host(base_url):
-            return data["key"]
+        try:
+            data = json.loads(security.decrypt_secret(raw) or "{}")
+        except ValueError:
+            return ""
+        if isinstance(data, dict) and data.get("key") and data.get("host") == _host(base_url):
+            return str(data["key"])
         return ""
     env = _env_config()
     if env.provider == provider and _host(env.base_url) == _host(base_url):
@@ -97,11 +100,17 @@ def current() -> LLMConfig:
     with _lock:
         if _cache is None:
             raw = db.get_setting(_K_CONFIG)
-            if raw:
-                c = json.loads(raw)
-                _cache = LLMConfig(c["provider"], c["model"], c.get("base_url", ""), c.get("json_mode", True),
-                                   _stored_key(c["provider"], c.get("base_url", "")), "dashboard")
+            try:
+                c = json.loads(raw) if raw else None
+            except ValueError:
+                c = None
+            if isinstance(c, dict) and c.get("provider") in PROVIDERS and c.get("model"):
+                _cache = LLMConfig(c["provider"], str(c["model"]), str(c.get("base_url") or ""),
+                                   bool(c.get("json_mode", True)),
+                                   _stored_key(c["provider"], str(c.get("base_url") or "")), "dashboard")
             else:
+                # No dashboard config, or a corrupt one: fall back to .env
+                # rather than failing every request.
                 _cache = _env_config()
         return _cache
 
@@ -114,6 +123,8 @@ def _invalidate() -> None:
 
 
 def has_key(provider: str, base_url: str | None = None) -> bool:
+    if provider not in PROVIDERS:
+        return False
     return bool(_stored_key(provider, base_url if base_url is not None else PROVIDERS[provider]["default_url"]))
 
 
@@ -176,6 +187,8 @@ def openai_client(cfg: LLMConfig):
 
     cid = _client_id(cfg)
     if cid not in _clients:
+        if len(_clients) >= 8:
+            _clients.clear()  # do not retain every key ever tested in memory
         _clients[cid] = openai.OpenAI(api_key=cfg.api_key or "none", base_url=cfg.base_url or None, timeout=60.0)
     return _clients[cid]
 
@@ -185,6 +198,8 @@ def anthropic_client(cfg: LLMConfig):
 
     cid = _client_id(cfg)
     if cid not in _clients:
+        if len(_clients) >= 8:
+            _clients.clear()
         # Without a key the SDK uses ANTHROPIC_API_KEY or an `ant auth login` profile.
         _clients[cid] = anthropic.Anthropic(api_key=cfg.api_key) if cfg.api_key else anthropic.Anthropic()
     return _clients[cid]

@@ -6,7 +6,8 @@ import { STATUS_OPTIONS } from "@/components/app/status";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Empty } from "@/components/ui/misc";
+import { Empty, QueryError } from "@/components/ui/misc";
+import { toast } from "sonner";
 import { Select } from "@/components/ui/select";
 import { api, type AgentEvent, type Channel, type Platform } from "@/lib/api";
 import { useLive } from "@/lib/live";
@@ -58,12 +59,14 @@ export function ActivityPage() {
 
   async function loadOlder() {
     const last = rows[rows.length - 1];
-    if (!last) return;
+    if (!last || loadingMore) return;
     setLoadingMore(true);
     try {
       const page = await api.events({ ...filter, before_id: last.id, limit: PAGE });
       setOlder((o) => [...o, ...page]);
       setMore(page.length === PAGE);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't load older activity");
     } finally {
       setLoadingMore(false);
     }
@@ -94,13 +97,19 @@ export function ActivityPage() {
             <Button variant="ghost" size="sm" icon={<X />} onClick={() => { setQ(""); navigate({ search: {} }); }}>Clear</Button>
           )}
         </div>
+        {first.isError && (
+          <QueryError title="Couldn't load activity" error={first.error}
+            retrying={first.isFetching} onRetry={() => first.refetch()} />
+        )}
         <Card className="overflow-hidden">
           {first.isPending ? (
             <EventListSkeleton rows={8} />
-          ) : rows.length === 0 ? (
+          ) : rows.length === 0 ? (first.isError ? (
+            <p className="px-5 py-8 text-center text-sm text-ink-3">Nothing loaded — use Retry above.</p>
+          ) : (
             <Empty icon={<SearchX />} title="Nothing found"
               hint={filtered ? "Try a different search or filter." : "No messages or comments yet."} />
-          ) : (
+          )) : (
             <EventList events={rows} />
           )}
         </Card>

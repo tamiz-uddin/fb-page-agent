@@ -1,6 +1,5 @@
 """Numbers about how the assistant and the owner are doing, the daily summary,
 and suggestions for knowledge.md from questions the agent could not answer."""
-import datetime
 import statistics
 import time
 from collections import Counter
@@ -9,6 +8,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 import db
+import timing
 from config import settings
 
 HANDLED = (db.SENT, db.HIDDEN, db.IGNORED, db.FOLLOW_UP)
@@ -27,8 +27,9 @@ def compute(days: int = 7, now: float | None = None) -> dict:
     agent_latency = [e["latency_ms"] for e in evs if e["handled_by"] == "agent" and e.get("latency_ms")]
     human_wait = [e["updated_at"] - e["created_at"] for e in evs
                   if e["handled_by"] not in (None, "agent") and e["status"] in (db.SENT, db.HIDDEN)]
-    hours = Counter(datetime.datetime.fromtimestamp(e["created_at"]).hour for e in evs)
-    weekdays = Counter(datetime.datetime.fromtimestamp(e["created_at"]).strftime("%a") for e in evs)
+    # Hour/weekday buckets in the owner's timezone, not the server's.
+    hours = Counter(timing.now_local(e["created_at"]).hour for e in evs)
+    weekdays = Counter(timing.now_local(e["created_at"]).strftime("%a") for e in evs)
     edits = sum(1 for e in evs if e.get("draft"))
     return {
         "days": days,
@@ -54,7 +55,7 @@ def digest_text() -> str:
 
     day = compute(1)
     waiting = len(db.list_events(list(db.NEEDS_ATTENTION), limit=200))
-    lines = [f"<b>Daily summary</b> · {datetime.date.today().strftime('%d %B %Y')}", ""]
+    lines = [f"<b>Daily summary</b> · {timing.today_local().strftime('%d %B %Y')}", ""]
     if not day["total"]:
         lines.append("No new messages or comments today.")
     else:

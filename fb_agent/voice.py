@@ -173,15 +173,44 @@ def learn() -> dict:
     db.set_setting("voice_profile", result.profile.strip()[:4000])
     db.set_setting("voice_learned_at", str(time.time()))
     db.set_setting("voice_learned_from", str(len(examples(1000))))
+    if replies:
+        # Remember the newest example this profile was built from. Counting
+        # examples cannot do this job: examples() is capped at 1000, so once
+        # the cap was reached the count never grew and relearn stopped forever.
+        db.set_setting("voice_learned_marker", _marker(replies[0]))
     return status()
+
+
+def _marker(example: dict) -> str:
+    return f"{example.get('source')}:{example.get('id')}"
 
 
 def maybe_relearn() -> None:
     """After the owner sends a reply: rebuild the profile every RELEARN_EVERY new replies."""
     if not enabled():
         return
-    total = len(examples(1000))
-    learned_from = int(db.get_setting("voice_learned_from", "0") or 0)
-    if total >= 3 and total - learned_from >= RELEARN_EVERY:
-        db.set_setting("voice_learned_from", str(total))  # claim it before the slow call
+    pool = examples(1000)  # newest first
+    total = len(pool)
+    if total < 3:
+        return
+    marker = db.get_setting("voice_learned_marker", "")
+    if marker:
+        markers = [_marker(e) for e in pool]
+        # Examples newer than the marker are the ones before it in the list.
+        # Marker gone from the newest 1000 means at least that many are new
+        # (or it was deleted): either way, relearn.
+        new = markers.index(marker) if marker in markers else total
+    else:
+        try:
+            learned_from = int(db.get_setting("voice_learned_from", "0") or 0)
+        except ValueError:
+            learned_from = 0
+        # Profiles learned before markers existed: a count at the 1000 cap
+        # cannot say how many replies are new, so relearn once to set one.
+        new = total if learned_from >= 1000 else total - learned_from
+    if new >= RELEARN_EVERY:
+        # Claim it before the slow call so parallel replies do not queue
+        # duplicate rebuilds.
+        db.set_setting("voice_learned_from", str(total))
+        db.set_setting("voice_learned_marker", _marker(pool[0]))
         jobs.submit(learn)

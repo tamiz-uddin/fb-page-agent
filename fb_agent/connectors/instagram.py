@@ -8,7 +8,7 @@ the API, so hide raises UnsupportedAction (the agent escalates instead).
 from config import settings
 from fb_client import ig_reply_comment, ig_send_message
 
-from .base import Incoming, UnsupportedAction
+from .base import Incoming, UnsupportedAction, as_dict, as_id, as_list, as_text
 from .facebook import _placeholder
 
 
@@ -16,52 +16,61 @@ class InstagramConnector:
     platform = "instagram"
     label = "Instagram"
     webhook_object = "instagram"
+    can_hide_comments = False  # the Instagram API cannot hide comments
 
     def parse(self, payload: dict) -> list[Incoming]:
-        if payload.get("object") != self.webhook_object:
+        # Defensive throughout: a malformed payload is ignored, never a 500.
+        if not isinstance(payload, dict) or payload.get("object") != self.webhook_object:
             return []
         items: list[Incoming] = []
-        for entry in payload.get("entry", []):
-            for event in entry.get("messaging", []):
-                item = self._message(event)
+        for entry in as_list(payload.get("entry")):
+            entry = as_dict(entry)
+            for event in as_list(entry.get("messaging")):
+                item = self._message(as_dict(event))
                 if item:
                     items.append(item)
-            for change in entry.get("changes", []):
+            for change in as_list(entry.get("changes")):
+                change = as_dict(change)
                 if change.get("field") == "comments":
-                    item = self._comment(change.get("value", {}))
+                    item = self._comment(as_dict(change.get("value")))
                     if item:
                         items.append(item)
         return items
 
     @staticmethod
     def _message(event: dict) -> Incoming | None:
-        message = event.get("message")
+        message = as_dict(event.get("message"))
         if not message or message.get("is_echo"):
             return None
-        sender_id = event.get("sender", {}).get("id")
-        mid = message.get("mid")
+        sender_id = as_id(as_dict(event.get("sender")).get("id"))
+        mid = as_id(message.get("mid"))
         if not sender_id or not mid:
             return None
-        text = message.get("text") or _placeholder(message)
+        text = as_text(message.get("text")) or _placeholder(message)
         if not text:
             return None
         return Incoming(platform="instagram", channel="dm", external_id=mid, sender_id=sender_id, text=text)
 
     @staticmethod
     def _comment(value: dict) -> Incoming | None:
-        comment_id = value.get("id")
-        text = value.get("text")
-        author = value.get("from", {})
+        comment_id = as_id(value.get("id"))
+        text = as_text(value.get("text"))
+        author = as_dict(value.get("from"))
         if not comment_id or not text:
             return None
-        if author.get("id") == settings.instagram_user_id:
+        if as_id(author.get("id")) == settings.instagram_user_id:
             return None  # our own reply
+        # Meta sends the media as value.media.id (not value.media_id, which was
+        # always null); accept the flat shape too, just in case.
+        post_id = as_id(as_dict(value.get("media")).get("id")) or as_id(value.get("media_id"))
         return Incoming(platform="instagram", channel="comment", external_id=comment_id,
-                        sender_id=author.get("id"), sender_name=author.get("username"),
-                        post_id=value.get("media_id"), text=text)
+                        sender_id=as_id(author.get("id")), sender_name=as_text(author.get("username")),
+                        post_id=post_id, text=text)
 
     def reply(self, item: dict, text: str) -> None:
         if item["channel"] == "dm":
+            if not item.get("sender_id"):
+                raise UnsupportedAction("No sender to reply to on Instagram")
             ig_send_message(settings.instagram_user_id, item["sender_id"], text)
         else:
             ig_reply_comment(item["external_id"], text)

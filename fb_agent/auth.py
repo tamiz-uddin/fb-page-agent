@@ -17,6 +17,20 @@ from fastapi import HTTPException, Request
 _N, _R, _P = 2**14, 8, 1
 _failures: dict[str, deque] = defaultdict(deque)
 MAX_FAILURES, WINDOW_SECONDS = 5, 15 * 60
+_MAX_TRACKED_IPS = 10_000  # bound memory if failures arrive from many addresses
+
+
+def constant_time_equals(a: object, b: object) -> bool:
+    """hmac.compare_digest for text of any alphabet.
+
+    compare_digest raises TypeError on non-ASCII str, so a login username or
+    webhook verify token with e.g. Bangla characters used to 500 instead of
+    simply not matching. Compare the UTF-8 bytes instead. Non-strings never
+    match (they are not valid usernames/tokens).
+    """
+    if not isinstance(a, str) or not isinstance(b, str):
+        return False
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
 def hash_password(password: str) -> str:
@@ -41,21 +55,42 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 def client_ip(request: Request) -> str:
-    # Behind Caddy the real client is in X-Forwarded-For; uvicorn is started with
-    # --proxy-headers so request.client already reflects it.
+    # Never read X-Forwarded-For here: a client can put anything in it.
+    # Uvicorn is started with --proxy-headers and --forwarded-allow-ips limited
+    # to loopback/private proxy addresses (see Dockerfile / DEPLOY.md), so it
+    # only rewrites request.client from X-Forwarded-For when the immediate peer
+    # is a trusted proxy, walking the chain from the right (the address the
+    # nearest proxy appended) to the first untrusted address. A spoofed first
+    # entry therefore cannot rotate the address the login lockout keys on.
+    # Direct local development (no proxy headers) gives the real peer address.
     return request.client.host if request.client else "unknown"
 
 
-def too_many_failures(ip: str) -> bool:
+def _prune(ip: str, now: float) -> deque:
     q = _failures[ip]
-    cutoff = time.time() - WINDOW_SECONDS
+    cutoff = now - WINDOW_SECONDS
     while q and q[0] < cutoff:
         q.popleft()
-    return len(q) >= MAX_FAILURES
+    if not q:
+        _failures.pop(ip, None)
+    return q
+
+
+def too_many_failures(ip: str) -> bool:
+    return len(_prune(ip, time.time())) >= MAX_FAILURES
 
 
 def record_failure(ip: str) -> None:
-    _failures[ip].append(time.time())
+    now = time.time()
+    if len(_failures) >= _MAX_TRACKED_IPS and ip not in _failures:
+        # Drop expired entries first; if still full, forget the oldest queues
+        # rather than growing without bound under a distributed guessing run.
+        for tracked in list(_failures):
+            _prune(tracked, now)
+        while len(_failures) >= _MAX_TRACKED_IPS:
+            _failures.pop(next(iter(_failures)), None)
+    _prune(ip, now)
+    _failures[ip].append(now)
 
 
 def clear_failures(ip: str) -> None:

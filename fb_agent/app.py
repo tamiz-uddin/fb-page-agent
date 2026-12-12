@@ -75,20 +75,23 @@ def current_mode() -> str:
 
 async def _purge_loop() -> None:
     while True:
-        removed = db.purge_older_than(settings.retention_days)
-        if removed:
-            log.info("Retention: deleted %d events older than %d days", removed, settings.retention_days)
+        try:
+            removed = await asyncio.to_thread(db.purge_older_than, settings.retention_days)
+            if removed:
+                log.info("Retention: deleted %d events older than %d days", removed, settings.retention_days)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Retention purge failed; will retry")  # one DB error must not kill retention
         await asyncio.sleep(6 * 3600)
 
 
 async def _digest_loop() -> None:
-    """Send the daily summary to Telegram once a day at the chosen hour (server local time)."""
-    import datetime
-
+    """Send the daily summary to Telegram once a day at the chosen hour (owner's timezone)."""
     while True:
         try:
             cfg = autonomy.settings()
-            now = datetime.datetime.now()
+            now = timing.now_local()
             today = now.date().isoformat()
             if (cfg["digest_enabled"] and now.hour == cfg["digest_hour"]
                     and db.get_setting("digest_sent_on") != today and telegram_bot.owner_chat_id() is not None):
@@ -121,6 +124,8 @@ def _signals_due(now: float) -> list[tuple[dict, str]]:
     due = []
     for ev_id, sig in _signals.items():
         ev = waiting[ev_id]
+        if _paused_contact(ev):
+            continue  # held for the owner: no "seen"/"typing..." from the agent either
         if not sig["seen"] and now >= sig["seen_at"]:
             sig["seen"] = True
             due.append((ev, "mark_seen"))
@@ -130,10 +135,46 @@ def _signals_due(now: float) -> list[tuple[dict, str]]:
     return due
 
 
+def _paused_contact(ev: dict) -> dict | None:
+    """The sender's contact if the owner has paused the agent for them (any channel)."""
+    if not ev.get("sender_id"):
+        return None
+    contact = db.find_contact(ev["platform"], ev["sender_id"])
+    if contact and contact.get("paused_until") and contact["paused_until"] > time.time():
+        return contact
+    return None
+
+
+def _paused_reason(contact: dict) -> str:
+    until = timing.format_local(contact["paused_until"])
+    return f"You paused the agent for this person until {until}. Reply yourself from the Inbox."
+
+
 def deliver(ev: dict) -> dict:
-    """Send a reply that waited for its natural time (ev is already marked sending)."""
+    """Send a reply that waited for its natural time (ev is already claimed as sending).
+
+    Mode and per-person pause are rechecked at send time: either may have
+    changed while the reply waited, and a held reply becomes a draft instead
+    of going out. Calling deliver twice on the same event sends at most once.
+    """
+    if ev["status"] == db.WAITING:
+        claimed = db.claim_event(ev["id"], (db.WAITING,), db.SENDING)
+        if claimed is None:
+            return db.get_event(ev["id"]) or ev
+        ev = claimed
+    elif ev["status"] == db.SENDING:
+        claimed = db.take_sending(ev["id"], ev.get("updated_at"))
+        if claimed is None:
+            return db.get_event(ev["id"]) or ev  # another deliver() owns it / already delivered
+        ev = claimed
+    else:
+        return db.get_event(ev["id"]) or ev  # already delivered/handled
     mode = current_mode()
-    if mode != "auto":  # the owner switched to review or dry run while it waited
+    paused = _paused_contact(ev)
+    if paused:
+        updated = db.update_event(ev["id"], status=db.DRAFT, send_at=None,
+                                  reason=f"{ev.get('reason') or ''} Held: {_paused_reason(paused)}".strip())
+    elif mode != "auto":  # the owner switched to review or dry run while it waited
         updated = db.update_event(ev["id"], status=db.DRAFT if mode == "review" else db.DRY_RUN, send_at=None,
                                   reason=f"{ev.get('reason') or ''} Held: the mode changed before it was sent.".strip())
     else:
@@ -141,6 +182,9 @@ def deliver(ev: dict) -> dict:
             perform(ev, "reply", ev["reply"] or "")
             updated = db.update_event(ev["id"], status=db.FOLLOW_UP if ev.get("follow_up") else db.SENT,
                                       send_at=None, error=None)
+        except connectors.UnsupportedAction as exc:
+            updated = db.update_event(ev["id"], status=db.ESCALATED, send_at=None,
+                                      reason=f"{ev.get('reason') or ''} {exc}".strip(), error=None)
         except Exception as exc:
             updated = db.update_event(ev["id"], status=db.ERROR, error=graph_error_text(exc), send_at=None)
             log.error("Delayed reply failed for event %s: %s", ev["id"], updated["error"])
@@ -155,9 +199,15 @@ def deliver(ev: dict) -> dict:
 async def _delivery_loop() -> None:
     for ev in db.waiting_events():  # after a restart: no "seen" again, only typing before the send
         _signals[ev["id"]] = {"seen_at": 0, "typing_at": (ev["send_at"] or 0) - 5, "seen": True}
+    ticks = 0
     while True:
         try:
             now = time.time()
+            ticks += 1
+            if ticks % 60 == 0:  # about once a minute: unstick anything interrupted mid-flight
+                recovered = await asyncio.to_thread(db.recover_stuck, 900)
+                if any(recovered.values()):
+                    log.warning("Recovered stuck work: %s", recovered)
             for ev, action in await asyncio.to_thread(_signals_due, now):
                 await asyncio.to_thread(_signal, ev, action)
             for ev in await asyncio.to_thread(db.claim_due_replies, now):
@@ -178,6 +228,11 @@ async def lifespan(_app: FastAPI):
     jobs.submit(profiles.backfill)
     if stuck := db.release_stuck_sending():
         log.warning("%d replies were interrupted while sending; marked for checking", stuck)
+    # Nothing from a previous process can still be deciding/publishing/running:
+    # unstick it all so it reaches the owner instead of being stuck forever.
+    recovered = db.recover_stuck(0)
+    if any(recovered.values()):
+        log.warning("Recovered interrupted work on startup: %s", recovered)
     bus.bind_loop(asyncio.get_running_loop())
     tasks = [asyncio.create_task(_purge_loop()), asyncio.create_task(studio.publish_loop()),
              asyncio.create_task(_delivery_loop())]
@@ -219,7 +274,7 @@ def _valid_signature(body: bytes, header: str | None) -> bool:
     if not header or not header.startswith("sha256="):
         return False
     expected = hmac.new(settings.app_secret.encode(), body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, header.removeprefix("sha256="))
+    return hmac.compare_digest(expected.encode(), header.removeprefix("sha256=").encode())
 
 
 @app.get("/webhook", response_class=PlainTextResponse)
@@ -228,19 +283,43 @@ def verify(
     token: str = Query(alias="hub.verify_token", default=""),
     challenge: str = Query(alias="hub.challenge", default=""),
 ) -> str:
-    if mode == "subscribe" and hmac.compare_digest(token, settings.verify_token):
+    if mode == "subscribe" and hmac.compare_digest(token.encode(), settings.verify_token.encode()):
         return challenge
     raise HTTPException(status_code=403, detail="Verification failed")
 
 
+MAX_WEBHOOK_BYTES = 1_000_000  # Meta event payloads are a few KB; anything huge is not Meta
+
+
 @app.post("/webhook")
 async def receive(request: Request, background: BackgroundTasks) -> dict:
-    body = await request.body()
+    # Size cap first, streaming: never read an unbounded body into memory
+    # before the signature check.
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_WEBHOOK_BYTES:
+        raise HTTPException(status_code=413, detail="Payload too large")
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_WEBHOOK_BYTES:
+            raise HTTPException(status_code=413, detail="Payload too large")
+        chunks.append(chunk)
+    body = b"".join(chunks)
     if not _valid_signature(body, request.headers.get("X-Hub-Signature-256")):
         raise HTTPException(status_code=403, detail="Bad signature")
 
-    payload = json.loads(body)
-    items = [item for c in connectors.all_connectors() for item in c.parse(payload)]
+    try:
+        payload = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return {"status": "ignored"}  # malformed: ack it, Meta retries would not help
+    if not isinstance(payload, dict):
+        return {"status": "ignored"}
+    items = []
+    for c in connectors.all_connectors():
+        try:
+            items.extend(c.parse(payload))
+        except Exception:
+            log.exception("Connector %s could not parse a webhook payload; ignoring it", c.platform)
     for item in items:
         background.add_task(handle_incoming, item)
     return {"status": "ok" if items else "ignored"}
@@ -259,15 +338,27 @@ def handle_incoming(item: Incoming) -> None:
         status=db.THINKING,
     )
     if ev:  # None: a retry of something already stored
-        if item.sender_id:
-            db.touch_contact(item.platform, item.sender_id, item.sender_name)
-            try:  # first message from someone: learn their name before notifying anyone
-                contact = profiles.ensure(item.platform, item.sender_id)
-                if contact and contact.get("name") and not ev.get("sender_name"):
-                    ev = db.get_event(ev["id"]) or ev
-            except Exception as exc:
-                log.info("Profile lookup skipped: %s", type(exc).__name__)
-        _process(ev)
+        try:
+            if item.sender_id:
+                db.touch_contact(item.platform, item.sender_id, item.sender_name)
+                try:  # first message from someone: learn their name before notifying anyone
+                    contact = profiles.ensure(item.platform, item.sender_id)
+                    if contact and contact.get("name") and not ev.get("sender_name"):
+                        ev = db.get_event(ev["id"]) or ev
+                except Exception as exc:
+                    log.info("Profile lookup skipped: %s", type(exc).__name__)
+            _process(ev)
+        except Exception:
+            # Never leave an event 'thinking' forever: Meta retries are deduped
+            # by external_id, so a stuck event would never be seen again.
+            log.exception("Processing event %s failed", ev["id"])
+            updated = db.update_event_if(ev["id"], (db.THINKING,), status=db.ESCALATED, action="escalate",
+                                         handled_by="agent",
+                                         reason="Something went wrong while the agent was deciding. "
+                                                "Please handle this one yourself.")
+            if updated:
+                bus.publish("event", updated)
+                telegram_bot.notify(updated)
 
 
 def perform(ev: dict, action: str, reply: str = "") -> None:
@@ -285,21 +376,54 @@ class AlreadySent(RuntimeError):
     pass
 
 
+# Statuses an owner action (reply/hide) can claim an event from. Anything else
+# is terminal (or in flight): replying then creates a new outgoing event
+# instead of overwriting history, and hiding raises AlreadySent.
+_CLAIMABLE = (db.THINKING, db.DRAFT, db.ESCALATED, db.ERROR, db.DRY_RUN, db.WAITING)
+_TERMINAL = (db.SENT, db.HIDDEN, db.RESOLVED, db.IGNORED)
+
+
 def act(ev: dict, action: str, text: str, by: str) -> dict:
     """A person's decision (dashboard or Telegram): perform it, record it, tell the dashboard.
 
-    Raises on API errors, leaving the event unchanged.
+    The event is claimed atomically (status -> 'sending') before the external
+    call, so concurrent approvals send at most once; the loser raises
+    AlreadySent. Replying to an already-finished event sends a new outgoing
+    message and leaves the original row (its history) untouched. Raises on
+    API errors, restoring the event for the owner.
     """
+    fresh = db.get_event(ev["id"])
+    if fresh:
+        ev = fresh
+    if action == "reply" and not (text or "").strip():
+        raise ValueError("Write the reply text first")
     if ev["status"] == db.FOLLOW_UP and action == "reply":
         return _follow_up(ev, text, by)
-    taken = ev["status"] == db.WAITING
-    if taken and not db.take_waiting(ev["id"]):
+    if ev["status"] in _TERMINAL and action == "reply":
+        return _new_outgoing(ev, text, by)
+    # Hiding stays possible after a reply/follow-up (spam noticed late); a
+    # second hide, or anything in flight/merged, is AlreadySent.
+    claimable = _CLAIMABLE + ((db.FOLLOW_UP, db.SENT, db.RESOLVED, db.IGNORED) if action == "hide" else ())
+    if ev["status"] not in claimable:
+        raise AlreadySent("This has already been handled, or is being sent right now.")
+    claimed = db.claim_event(ev["id"], claimable, db.SENDING, send_at=None)
+    if claimed is None:
         raise AlreadySent("This reply has just been sent.")
+    _signals.pop(ev["id"], None)
     try:
-        perform(ev, action, text)
+        perform(claimed, action, text)
+    except connectors.UnsupportedAction:
+        # Not a send failure: hand it to the owner with the reason visible.
+        updated = db.update_event_if(ev["id"], (db.SENDING,), status=db.ESCALATED, send_at=None)
+        if updated:
+            bus.publish("event", updated)
+        raise
     except Exception:
-        if taken:  # nothing went out: keep it for the owner, never auto-send it later
-            bus.publish("event", db.update_event(ev["id"], status=db.DRAFT, send_at=None))
+        # Nothing went out: keep it for the owner, never auto-send it later.
+        restore = db.DRAFT if ev["status"] == db.WAITING else ev["status"]
+        updated = db.update_event_if(ev["id"], (db.SENDING,), status=restore, send_at=None)
+        if updated:
+            bus.publish("event", updated)
         raise
     fields = {"status": db.SENT if action == "reply" else db.HIDDEN, "handled_by": by, "error": None, "send_at": None}
     if action == "reply":
@@ -317,15 +441,46 @@ def act(ev: dict, action: str, text: str, by: str) -> dict:
     return updated
 
 
-def _follow_up(ev: dict, text: str, by: str) -> dict:
-    """The owner's follow-up after the agent's holding reply: a new outgoing message in the thread."""
+def _new_outgoing(ev: dict, text: str, by: str) -> dict:
+    """A further message on a finished event: send it as a new outgoing event,
+    preserving the original row's reply/status/history."""
     perform(ev, "reply", text)
+    out = db.insert_event(
+        platform=ev["platform"], channel=ev["channel"], external_id=f"out:{ev['id']}:{time.time_ns()}",
+        sender_id=ev["sender_id"], sender_name=ev.get("sender_name"), post_id=ev.get("post_id"),
+        thread_id=ev.get("thread_id"), text=None, action="reply", reply=text, status=db.SENT, handled_by=by,
+    )
+    bus.publish("event", out)
+    memory.schedule_update({**ev, "reply": text, "status": db.SENT})
+    jobs.submit(voice.maybe_relearn)
+    return out
+
+
+def _follow_up(ev: dict, text: str, by: str) -> dict:
+    """The owner's follow-up after the agent's holding reply: a new outgoing message in the thread.
+
+    Claimed atomically from 'follow_up' first, so two concurrent follow-ups
+    cannot both send; a later message on the resolved event goes through
+    _new_outgoing instead. (Approving a follow_up stays a 409 in the API:
+    there is no proposal to approve, the holding reply already went out —
+    POST /events/{id}/reply is the working path.)
+    """
+    claimed = db.claim_event(ev["id"], (db.FOLLOW_UP,), db.SENDING, send_at=None)
+    if claimed is None:
+        raise AlreadySent("This follow-up has just been sent.")
+    try:
+        perform(claimed, "reply", text)
+    except Exception:
+        updated = db.update_event_if(ev["id"], (db.SENDING,), status=db.FOLLOW_UP, send_at=None)
+        if updated:
+            bus.publish("event", updated)
+        raise
     done = db.update_event(ev["id"], status=db.RESOLVED, handled_by=ev["handled_by"])
     bus.publish("event", done)
     out = db.insert_event(
         platform=ev["platform"], channel=ev["channel"], external_id=f"out:{ev['id']}:{time.time_ns()}",
         sender_id=ev["sender_id"], sender_name=ev.get("sender_name"), post_id=ev.get("post_id"),
-        text=None, action="reply", reply=text, status=db.SENT, handled_by=by,
+        thread_id=ev.get("thread_id"), text=None, action="reply", reply=text, status=db.SENT, handled_by=by,
     )
     bus.publish("event", out)
     memory.schedule_update({**done, "reply": text, "status": db.SENT})
@@ -348,23 +503,23 @@ def _process(ev: dict) -> None:
         for merged in db.merge_waiting(ev["platform"], ev["sender_id"], ev["id"]):
             _signals.pop(merged["id"], None)
             bus.publish("event", merged)
-    if ev["channel"] == "dm" and ev.get("sender_id"):
-        contact = db.find_contact(ev["platform"], ev["sender_id"])
-        if contact and contact.get("paused_until") and contact["paused_until"] > time.time():
-            import datetime
-
-            until = datetime.datetime.fromtimestamp(contact["paused_until"]).strftime("%d %b %H:%M")
-            updated = db.update_event(ev["id"], status=db.DRAFT, handled_by="agent",
-                                      reason=f"You paused the agent for this person until {until}. Reply yourself from the Inbox.")
+    # Pause applies to comments as well as DMs: a paused person's comment must
+    # not be auto-replied to or hidden either.
+    if paused := _paused_contact(ev):
+        updated = db.update_event_if(ev["id"], (db.THINKING,), status=db.DRAFT, handled_by="agent",
+                                     reason=_paused_reason(paused))
+        if updated:
             bus.publish("event", updated)
             telegram_bot.notify(updated)
             log.info("Agent paused for sender %s (event %s)", ev["sender_id"], ev["id"])
-            return
+        return
     if ev["channel"] == "dm" and _DELETE_REQUEST.search(ev.get("text") or ""):
-        updated = db.update_event(ev["id"], status=db.ESCALATED, action="escalate", handled_by="agent",
-                                  reason="Data deletion request: forget this person on the People page, then confirm.")
-        bus.publish("event", updated)
-        telegram_bot.notify(updated)
+        updated = db.update_event_if(ev["id"], (db.THINKING,), status=db.ESCALATED, action="escalate",
+                                     handled_by="agent",
+                                     reason="Data deletion request: forget this person on the People page, then confirm.")
+        if updated:
+            bus.publish("event", updated)
+            telegram_bot.notify(updated)
         return
     started = time.monotonic()
     context = assistant_context(ev)
@@ -385,10 +540,16 @@ def _process(ev: dict) -> None:
         "error": None,
     }
     send, note = autonomy.may_send(decision, mode, ev)
+    # Recheck the pause immediately before acting: the owner may have paused
+    # this person while the LLM was deciding. The proposal is kept as a draft.
+    paused = _paused_contact(ev) if decision.action in ("reply", "hide") else None
     if decision.action == "ignore":
         fields["status"] = db.IGNORED
     elif decision.action == "escalate":
         fields["status"] = db.ESCALATED
+    elif paused:
+        fields["status"] = db.DRAFT
+        fields["reason"] = f"{decision.reason} Held: {_paused_reason(paused)}".strip()
     elif mode == "dry_run":
         fields["status"] = db.DRY_RUN
     elif not send:
@@ -398,25 +559,54 @@ def _process(ev: dict) -> None:
     elif decision.action == "reply" and timing.settings()["enabled"]:
         when = timing.plan(ev["text"], decision.reply, decision.emotion, _last_reply_at(ev))
         fields.update(status=db.WAITING, send_at=when["send_at"], follow_up=decision.follow_up)
+        updated = db.update_event_if(ev["id"], (db.THINKING,), **fields)
+        if updated is None:
+            return  # claimed/handled meanwhile (owner replied, or recovery ran)
         _signals[ev["id"]] = {"seen_at": when["seen_at"], "typing_at": when["typing_at"], "seen": False}
+        _finish_process(updated, decision, mode, latency_ms)
+        return
     else:
+        # Claim before the external call: if the owner (or recovery) already
+        # took this event, do not perform the action as well.
+        claimed = db.claim_event(ev["id"], (db.THINKING,), db.SENDING, **fields)
+        if claimed is None:
+            log.info("Event %s was handled while deciding; not acting", ev["id"])
+            return
+        # One last pause check after claiming, before perform().
+        if paused := _paused_contact(ev):
+            updated = db.update_event(ev["id"], status=db.DRAFT, send_at=None,
+                                      reason=f"{decision.reason} Held: {_paused_reason(paused)}".strip())
+            _finish_process(updated, decision, mode, latency_ms)
+            return
         try:
-            perform(ev, decision.action, decision.reply)
-            if decision.action == "hide":
-                fields["status"] = db.HIDDEN
-            else:
-                fields["status"] = db.FOLLOW_UP if decision.follow_up else db.SENT
+            perform(claimed, decision.action, decision.reply)
+            fields["status"] = db.HIDDEN if decision.action == "hide" else (
+                db.FOLLOW_UP if decision.follow_up else db.SENT)
+        except connectors.UnsupportedAction as exc:
+            # e.g. hiding an Instagram comment: escalate, never an error, and
+            # never counted by the circuit breaker.
+            fields.update(status=db.ESCALATED, action="escalate", error=None,
+                          reason=f"{decision.reason} {exc}".strip())
         except Exception as exc:
             fields["status"] = db.ERROR
             fields["error"] = graph_error_text(exc)
             log.error("Action %s failed for event %s: %s", decision.action, ev["id"], fields["error"])
+        updated = db.update_event(ev["id"], **fields)
+        _finish_process(updated, decision, mode, latency_ms)
+        return
 
-    updated = db.update_event(ev["id"], **fields)
-    log.info("%s/%s event=%s action=%s status=%s %dms", ev["platform"], ev["channel"], ev["id"], decision.action,
-             fields["status"], latency_ms)
+    updated = db.update_event_if(ev["id"], (db.THINKING,), **fields)
+    if updated is None:
+        return
+    _finish_process(updated, decision, mode, latency_ms)
+
+
+def _finish_process(updated: dict, decision, mode: str, latency_ms: int) -> None:
+    log.info("%s/%s event=%s action=%s status=%s %dms", updated["platform"], updated["channel"], updated["id"],
+             decision.action, updated["status"], latency_ms)
     bus.publish("event", updated)
     telegram_bot.notify(updated)
-    if fields["status"] == db.ERROR:
+    if updated["status"] == db.ERROR:
         autonomy.check_breaker(mode)
     memory.schedule_update(updated)
 

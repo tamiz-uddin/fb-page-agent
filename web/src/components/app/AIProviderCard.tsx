@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
-import { Alert, Skeleton } from "@/components/ui/misc";
+import { Alert, QueryError, Skeleton } from "@/components/ui/misc";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { api, type AIConfig, type AIDraft, type AIProviderId } from "@/lib/api";
@@ -75,6 +75,14 @@ export function AIProviderCard() {
 
   const modelOptions = useMemo(() => (d?.model && !models.includes(d.model) ? [d.model, ...models] : models), [models, d?.model]);
 
+  if (q.isError && !cfg) {
+    return (
+      <Card className="p-5">
+        <QueryError title="Couldn't load AI model settings" error={q.error}
+          retrying={q.isFetching} onRetry={() => q.refetch()} />
+      </Card>
+    );
+  }
   if (!cfg || !d || !provider) return <Card className="p-5"><Skeleton className="h-32 w-full" /></Card>;
 
   return (
@@ -82,7 +90,8 @@ export function AIProviderCard() {
       <CardHeader title="AI model" icon={<Cpu />}
         subtitle={<>Now using <strong className="font-medium text-ink-2">{SHORT[cfg.provider]} · {cfg.model || "no model"}</strong> from {cfg.source === ".env" ? "the .env file" : "this page"}</>}
         right={cfg.source === "dashboard" && (
-          <Button size="sm" variant="ghost" icon={<RotateCcw />} loading={reset.isPending} onClick={() => reset.mutate()}>Use .env</Button>
+          <Button size="sm" variant="ghost" icon={<RotateCcw />} loading={reset.isPending}
+            disabled={save.isPending || forget.isPending} onClick={() => reset.mutate()}>Use .env</Button>
         )} />
       <div className="space-y-4 p-5">
         <Segmented<AIProviderId> label="Provider" value={d.provider} onChange={pickProvider} className="w-full"
@@ -109,7 +118,9 @@ export function AIProviderCard() {
                 <span className="flex items-center gap-2 font-normal text-ink-3">
                   <span className="inline-flex items-center gap-1 text-good"><KeyRound className="size-3" />Saved</span>
                   {cfg.source === "dashboard" && (
-                    <button type="button" className="hover:text-critical" onClick={() => forget.mutate()}>Remove</button>
+                    <button type="button" className="hover:text-critical disabled:pointer-events-none disabled:opacity-50"
+                      disabled={forget.isPending || save.isPending || reset.isPending}
+                      onClick={() => forget.mutate()}>{forget.isPending ? "Removing…" : "Remove"}</button>
                   )}
                 </span>
               )}
@@ -131,7 +142,8 @@ export function AIProviderCard() {
               <Input id="ai-model" value={d.model} spellCheck={false} placeholder="Load the list, or type a model ID"
                 onChange={(e) => set({ model: e.target.value })} className="flex-1" />
             )}
-            <Button icon={<ListRestart />} loading={load.isPending} onClick={() => load.mutate()}>Load models</Button>
+            <Button icon={<ListRestart />} loading={load.isPending} disabled={test.isPending || save.isPending}
+              onClick={() => load.mutate()}>Load models</Button>
           </div>
         </div>
 
@@ -146,8 +158,10 @@ export function AIProviderCard() {
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-4">
           <p className="mr-auto text-[11px] text-ink-3">Every message the agent handles is sent to this provider.</p>
-          <Button icon={<PlugZap />} loading={test.isPending} disabled={!d.model} onClick={() => test.mutate()}>Test</Button>
-          <Button variant="primary" icon={<Save />} loading={save.isPending} disabled={!dirty || !d.model} onClick={() => save.mutate()}>Save</Button>
+          <Button icon={<PlugZap />} loading={test.isPending} disabled={!d.model || load.isPending || save.isPending} onClick={() => test.mutate()}>Test</Button>
+          <Button variant="primary" icon={<Save />} loading={save.isPending}
+            disabled={!dirty || !d.model || load.isPending || test.isPending || reset.isPending || forget.isPending}
+            onClick={() => save.mutate()}>Save</Button>
         </div>
       </div>
     </Card>

@@ -22,10 +22,39 @@ class Incoming:
     thread_id: str | None = None  # group thread id, when the DM is in a group
 
 
+def hide_supported(platform: str, channel: str) -> bool:
+    """Whether a comment can be hidden on this platform. Instagram's API has no
+    hide for comments, and direct messages can never be hidden. Keep in step
+    with each connector's `can_hide_comments` (agent.decide uses this rule)."""
+    return channel == "comment" and platform == "facebook"
+
+
+def as_dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def as_list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def as_id(value) -> str | None:
+    """A platform id as a string, or None for anything unusable (malformed payloads)."""
+    if isinstance(value, str) and value:
+        return value
+    if isinstance(value, int):
+        return str(value)
+    return None
+
+
+def as_text(value) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
 class Connector(Protocol):
     platform: str             # "facebook", "instagram", ...
     label: str                # shown in the dashboard and the prompt
     webhook_object: str       # value of "object" in Meta webhook payloads
+    can_hide_comments: bool   # False where the API cannot hide comments (Instagram)
 
     def parse(self, payload: dict) -> list[Incoming]:
         """Webhook payload (already signature-checked) to zero or more items. Skips our own echoes."""

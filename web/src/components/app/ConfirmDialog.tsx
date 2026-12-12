@@ -21,8 +21,9 @@ export function ConfirmDialog({ open, onOpenChange, title, description, action, 
           <DialogDescription className="text-sm text-ink-2">{description}</DialogDescription>
         </div>
         <div className="flex justify-end gap-2 px-5 py-4">
-          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} loading={loading}>{action}</Button>
+          <Button disabled={loading} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant={danger ? "danger" : "primary"} disabled={loading}
+            onClick={() => { if (!loading) onConfirm(); }} loading={loading}>{action}</Button>
         </div>
       </DialogContent>
     </Dialog>

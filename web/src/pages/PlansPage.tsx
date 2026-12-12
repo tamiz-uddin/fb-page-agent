@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, ListChecks, Play, SkipForward, Trash2 } from "lucide-react";
+import { Ban, ListChecks, Play, RotateCcw, SkipForward, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app/EventList";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/input";
-import { Empty, Skeleton } from "@/components/ui/misc";
+import { Empty, QueryError, Skeleton } from "@/components/ui/misc";
 import { api, type Plan, type PlanStep } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 import { keys } from "@/lib/queries";
@@ -53,7 +53,7 @@ export function PlansPage() {
         <Card>
           <CardHeader title="New plan" icon={<ListChecks />}
             subtitle="Example: “answer everyone waiting in my inbox politely in Banglish” or “hide the spam comments and draft a post about tonight's match”. The agent can only use the open items in the Inbox." />
-          <form className="space-y-3 p-5" onSubmit={(e) => { e.preventDefault(); if (goal.trim()) create.mutate(goal); }}>
+          <form className="space-y-3 p-5" onSubmit={(e) => { e.preventDefault(); if (goal.trim() && !create.isPending) create.mutate(goal); }}>
             <Textarea value={goal} onChange={(e) => setGoal(e.target.value)} rows={3} maxLength={2000}
               aria-label="Goal for the agent" placeholder="e.g. Reply to all my friends' messages from today, keep it casual" />
             <div>
@@ -63,11 +63,15 @@ export function PlansPage() {
           </form>
         </Card>
 
+        {plans.isError && (
+          <QueryError title="Couldn't load plans" error={plans.error}
+            retrying={plans.isFetching} onRetry={() => plans.refetch()} />
+        )}
         {plans.isLoading ? (
           <Card className="p-5"><Skeleton className="h-24 w-full" /></Card>
-        ) : !plans.data?.length ? (
+        ) : !plans.data?.length ? (plans.isError ? null : (
           <Empty icon={<ListChecks />} title="No plans yet" hint="Describe a goal above; the agent drafts the steps and you stay in control." />
-        ) : (
+        )) : (
           plans.data.map((plan) => <PlanCard key={plan.id} plan={plan} />)
         )}
       </div>
@@ -88,6 +92,7 @@ function PlanCard({ plan }: { plan: Plan }) {
     onError: (e: Error) => toast.error(e.message),
   });
   const pending = plan.steps.filter((s) => s.status === "pending").length;
+  const failed = plan.steps.filter((s) => s.status === "failed").length;
 
   return (
     <Card>
@@ -96,12 +101,12 @@ function PlanCard({ plan }: { plan: Plan }) {
           <span className="max-w-[60ch] truncate" title={plan.goal}>{plan.goal}</span>
           <span className={`rounded-full px-2 py-0.5 text-[11px] ${PLAN_TONE[plan.status]}`}>{plan.status}</span>
         </span>}
-        subtitle={`${plan.steps.length} step${plan.steps.length === 1 ? "" : "s"} · ${pending} pending · ${timeAgo(plan.created_at)}${plan.created_by ? ` · by ${plan.created_by}` : ""}`}
+        subtitle={`${plan.steps.length} step${plan.steps.length === 1 ? "" : "s"} · ${pending} pending${failed ? ` · ${failed} failed` : ""} · ${timeAgo(plan.created_at)}${plan.created_by ? ` · by ${plan.created_by}` : ""}`}
         right={<div className="flex gap-2">
           {plan.status === "active" && (
-            <Button size="sm" icon={<Ban />} loading={cancel.isPending} onClick={() => cancel.mutate()}>Cancel</Button>
+            <Button size="sm" icon={<Ban />} loading={cancel.isPending} disabled={remove.isPending} onClick={() => cancel.mutate()}>Cancel</Button>
           )}
-          <Button size="sm" variant="danger" icon={<Trash2 />} loading={remove.isPending} onClick={() => remove.mutate()}>Delete</Button>
+          <Button size="sm" variant="danger" icon={<Trash2 />} loading={remove.isPending} disabled={cancel.isPending} onClick={() => remove.mutate()}>Delete</Button>
         </div>}
       />
       <ol className="divide-y divide-line">
@@ -120,15 +125,18 @@ function StepRow({ plan, step }: { plan: Plan; step: PlanStep }) {
   const run = useMutation({
     mutationFn: (t?: string) => api.runPlanStep(plan.id, step.id, t),
     onSuccess: () => { invalidateAll(qc); toast.success("Step done"); },
-    onError: (e: Error) => toast.error(e.message),
+    // A failed run marks the step failed on the server; refetch so Retry/Skip appear.
+    onError: (e: Error) => { invalidateAll(qc); toast.error(e.message); },
   });
   const skip = useMutation({
     mutationFn: () => api.skipPlanStep(plan.id, step.id),
     onSuccess: () => { invalidateAll(qc); },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => { invalidateAll(qc); toast.error(e.message); },
   });
 
-  const editable = step.status === "pending";
+  // Failed steps can be retried (or skipped) through the same run/skip endpoints;
+  // without this a plan with one failure could never reach done.
+  const editable = (step.status === "pending" || step.status === "failed") && plan.status === "active";
   const withText = step.kind === "reply" || step.kind === "post";
 
   return (
@@ -155,9 +163,13 @@ function StepRow({ plan, step }: { plan: Plan; step: PlanStep }) {
       </div>
       {editable && (
         <div className="flex gap-2 md:flex-col">
-          <Button size="sm" variant="primary" icon={<Play />} loading={run.isPending} disabled={withText && !text.trim()}
-            onClick={() => run.mutate(withText ? text : undefined)}>Run</Button>
-          <Button size="sm" icon={<SkipForward />} loading={skip.isPending} onClick={() => skip.mutate()}>Skip</Button>
+          <Button size="sm" variant="primary" icon={step.status === "failed" ? <RotateCcw /> : <Play />}
+            loading={run.isPending} disabled={skip.isPending || (withText && !text.trim())}
+            onClick={() => run.mutate(withText ? text : undefined)}>
+            {step.status === "failed" ? "Retry" : "Run"}
+          </Button>
+          <Button size="sm" icon={<SkipForward />} loading={skip.isPending} disabled={run.isPending}
+            onClick={() => skip.mutate()}>Skip</Button>
         </div>
       )}
     </li>

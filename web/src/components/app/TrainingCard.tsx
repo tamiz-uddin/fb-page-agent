@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input, Label, Textarea } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/misc";
+import { QueryError, Skeleton } from "@/components/ui/misc";
 import { api, type Training } from "@/lib/api";
 import { keys } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -53,12 +53,20 @@ export function TrainingCard() {
 
   const addRule = (e: FormEvent) => {
     e.preventDefault();
-    if (!t || !rule.trim()) return;
+    if (!t || !rule.trim() || save.isPending) return;
     save.mutate({ rules: [...t.rules, rule.trim()] }, { onSuccess: () => setRule("") });
   };
 
   const personal = t?.scope === "personal";
 
+  if (q.isError && !t) {
+    return (
+      <Card className="p-5">
+        <QueryError title="Couldn't load training settings" error={q.error}
+          retrying={q.isFetching} onRetry={() => q.refetch()} />
+      </Card>
+    );
+  }
   if (!t || persona === null) return <Card className="p-5"><Skeleton className="h-40 w-full" /></Card>;
 
   return (
@@ -68,8 +76,9 @@ export function TrainingCard() {
       <div className="space-y-6 p-5">
         <div role="radiogroup" aria-label="What the agent handles" className="grid gap-3 md:grid-cols-3">
           {SCOPES.map((s) => (
-            <button key={s.value} role="radio" aria-checked={t.scope === s.value} onClick={() => save.mutate({ scope: s.value })}
-              className={cn("rounded-xl border p-4 text-left transition-colors",
+            <button key={s.value} role="radio" aria-checked={t.scope === s.value} disabled={save.isPending}
+              onClick={() => save.mutate({ scope: s.value })}
+              className={cn("rounded-xl border p-4 text-left transition-colors disabled:pointer-events-none disabled:opacity-60",
                 t.scope === s.value ? "border-accent bg-accent/8 ring-1 ring-accent/40" : "border-line hover:bg-hover")}>
               <p className="text-sm font-semibold">{s.title}</p>
               <p className="mt-1 text-xs leading-relaxed text-ink-3">{s.body}</p>
@@ -97,7 +106,8 @@ export function TrainingCard() {
               {t.rules.map((r, i) => (
                 <li key={`${i}-${r}`} className="flex items-start gap-3 px-3 py-2 text-sm">
                   <span className="flex-1">{r}</span>
-                  <button aria-label={`Remove rule: ${r}`} className="rounded p-0.5 text-ink-3 hover:bg-hover hover:text-critical"
+                  <button aria-label={`Remove rule: ${r}`} disabled={save.isPending}
+                    className="rounded p-0.5 text-ink-3 hover:bg-hover hover:text-critical disabled:pointer-events-none disabled:opacity-50"
                     onClick={() => save.mutate({ rules: t.rules.filter((_, j) => j !== i) })}><X className="size-4" /></button>
                 </li>
               ))}
@@ -106,7 +116,7 @@ export function TrainingCard() {
           <form onSubmit={addRule} className="flex gap-2">
             <Input id="new-rule" value={rule} maxLength={300} onChange={(e) => setRule(e.target.value)}
               placeholder={personal ? "e.g. Never reply to my boss, leave it for me · Call my mother \"ammu\"" : "e.g. Never promise same-day delivery · Always thank people for reviews"} />
-            <Button type="submit" icon={<Plus />} disabled={!rule.trim()}>Add</Button>
+            <Button type="submit" icon={<Plus />} disabled={!rule.trim() || save.isPending} loading={save.isPending}>Add</Button>
           </form>
         </div>
 

@@ -3,19 +3,20 @@ import { Select as S } from "radix-ui";
 import { cn } from "@/lib/utils";
 
 /** Radix select. `""` is not a valid Radix value, so "all" stands in for it. */
-export function Select<T extends string>({ value, onChange, options, label, className }: {
+export function Select<T extends string>({ value, onChange, options, label, className, disabled }: {
   value: T;
   onChange: (v: T) => void;
   options: { value: T; label: string }[];
   label: string;
   className?: string;
+  disabled?: boolean;
 }) {
   return (
-    <S.Root value={value} onValueChange={(v) => onChange(v as T)}>
+    <S.Root value={value} onValueChange={(v) => onChange(v as T)} disabled={disabled}>
       <S.Trigger
         aria-label={label}
         className={cn(
-          "inline-flex h-9 items-center justify-between gap-2 rounded-lg border border-line bg-panel px-3 text-sm text-ink shadow-xs outline-none transition-colors hover:border-line-strong focus-visible:border-accent focus-visible:ring-3 focus-visible:ring-ring/40 data-[placeholder]:text-ink-3",
+          "inline-flex h-9 items-center justify-between gap-2 rounded-lg border border-line bg-panel px-3 text-sm text-ink shadow-xs outline-none transition-colors hover:border-line-strong focus-visible:border-accent focus-visible:ring-3 focus-visible:ring-ring/40 data-[placeholder]:text-ink-3 disabled:pointer-events-none disabled:opacity-50",
           className,
         )}
       >

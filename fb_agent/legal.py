@@ -32,8 +32,13 @@ MAX_REQUESTS = 500
 
 
 def details() -> dict:
-    stored = json.loads(db.get_setting("legal", "{}") or "{}")
-    return {k: (stored.get(k) or "").strip() for k in FIELDS} | {"updated_at": stored.get("updated_at")}
+    try:
+        stored = json.loads(db.get_setting("legal", "{}") or "{}")
+    except ValueError:
+        stored = {}
+    if not isinstance(stored, dict):
+        stored = {}
+    return {k: (str(stored.get(k) or "")).strip() for k in FIELDS} | {"updated_at": stored.get("updated_at")}
 
 
 def save(values: dict) -> dict:
@@ -68,7 +73,10 @@ def _page(title: str, body: str) -> str:
 
 
 def _date(ts: float) -> str:
-    return datetime.date.fromtimestamp(ts).strftime("%d %B %Y").lstrip("0")
+    try:
+        return datetime.datetime.fromtimestamp(float(ts), settings.tzinfo).strftime("%d %B %Y").lstrip("0")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
 
 
 def _contact() -> str:
@@ -131,10 +139,14 @@ the assistant.</p>
 def deletion_html(code: str | None = None) -> str:
     status = ""
     if code:
-        req = next((r for r in _requests() if hmac.compare_digest(r["code"], code)), None)
+        # Encode before comparing: a non-ASCII ?code= must not 500.
+        req = next((r for r in _requests()
+                    if isinstance(r, dict) and hmac.compare_digest(
+                        str(r.get("code") or "").encode(), code.encode())), None)
         status = ("<p><b>Request not found.</b> Check the confirmation code.</p>" if not req else
-                  f"<p><b>Request {html.escape(req['code'])}</b> received {_date(req['at'])}: "
-                  f"{html.escape(req['status'])}.</p>")
+                  f"<p><b>Request {html.escape(str(req.get('code') or ''))}</b> "
+                  f"received {_date(req.get('at') or 0)}: "
+                  f"{html.escape(str(req.get('status') or ''))}.</p>")
     return _page("Data Deletion", f"""{status}
 <p>You can ask us to delete everything we hold about you: your messages and comments to our Page, your name and
 picture as stored by us, and any notes our assistant kept.</p>
@@ -157,12 +169,18 @@ def _b64(data: str) -> bytes:
 
 
 def parse_signed_request(signed_request: str) -> dict:
+    if not isinstance(signed_request, str):
+        raise SignedRequestError("malformed")
     try:
         encoded_sig, payload = signed_request.split(".", 1)
         sig = _b64(encoded_sig)
         data = json.loads(_b64(payload))
     except (ValueError, json.JSONDecodeError):
         raise SignedRequestError("malformed") from None
+    if not isinstance(data, dict):
+        # A signed payload that is a list/string/number is not a deletion
+        # request; reject it instead of crashing on data.get(...).
+        raise SignedRequestError("malformed")
     if str(data.get("algorithm", "")).upper() != "HMAC-SHA256":
         raise SignedRequestError("unsupported algorithm")
     expected = hmac.new(settings.app_secret.encode(), payload.encode(), hashlib.sha256).digest()
@@ -172,12 +190,17 @@ def parse_signed_request(signed_request: str) -> dict:
 
 
 def _requests() -> list[dict]:
-    return json.loads(db.get_setting("deletion_requests", "[]") or "[]")
+    try:
+        stored = json.loads(db.get_setting("deletion_requests", "[]") or "[]")
+    except ValueError:
+        return []
+    return [r for r in stored if isinstance(r, dict)] if isinstance(stored, list) else []
 
 
 def handle_callback(signed_request: str, base_url: str) -> dict:
     data = parse_signed_request(signed_request)
-    user_id = str(data.get("user_id") or "")
+    raw_user_id = data.get("user_id")
+    user_id = str(raw_user_id) if isinstance(raw_user_id, (str, int)) else ""
     removed = 0
     if user_id:
         for platform in ("facebook", "instagram"):

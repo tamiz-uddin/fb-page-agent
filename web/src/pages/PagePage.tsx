@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/app/EventList";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input, Label, Textarea } from "@/components/ui/input";
-import { Alert, Avatar, Empty, Skeleton } from "@/components/ui/misc";
+import { Alert, Avatar, Empty, QueryError, Skeleton } from "@/components/ui/misc";
 import { Segmented } from "@/components/ui/segmented";
 import { api, pageImage, type PageComment, type PagePost, type PageProfile } from "@/lib/api";
 import { timeAgo, useNow } from "@/lib/format";
@@ -39,7 +39,10 @@ export function PagePage() {
             ]} />
         } />
       <div className="px-4 lg:px-8">
-        {profile.error && <Alert className="mb-4">{(profile.error as Error).message}</Alert>}
+        {profile.error && (
+          <QueryError className="mb-4" title="Couldn't load your Page" error={profile.error}
+            retrying={profile.isFetching} onRetry={() => profile.refetch()} />
+        )}
         {tab === "posts" && <PostsTab />}
         {tab === "profile" && <ProfileTab />}
         {tab === "insights" && <InsightsTab />}
@@ -74,8 +77,15 @@ function PostsTab() {
             ))}
           </Card>
         )}
+        {scheduled.isError && (
+          <QueryError title="Couldn't load scheduled posts" error={scheduled.error}
+            retrying={scheduled.isFetching} onRetry={() => scheduled.refetch()} />
+        )}
         {list.isLoading && <Card className="space-y-3 p-4"><Skeleton className="h-16" /><Skeleton className="h-16" /></Card>}
-        {list.error && <Alert>{(list.error as Error).message}</Alert>}
+        {list.error && (
+          <QueryError title="Couldn't load posts" error={list.error}
+            retrying={list.isFetching} onRetry={() => list.refetch()} />
+        )}
         {!list.isLoading && posts.length === 0 && !list.error && (
           <Empty icon={<Newspaper />} title="No posts yet" hint="Write one in Studio; it shows up here once published." />
         )}
@@ -98,7 +108,8 @@ function PostsTab() {
           </button>
         ))}
         {list.hasNextPage && (
-          <Button className="w-full" loading={list.isFetchingNextPage} onClick={() => list.fetchNextPage()}>Load older posts</Button>
+          <Button className="w-full" loading={list.isFetchingNextPage} disabled={list.isFetchingNextPage}
+            onClick={() => { if (!list.isFetchingNextPage) void list.fetchNextPage(); }}>Load older posts</Button>
         )}
       </div>
       <div className="lg:sticky lg:top-4 lg:self-start">
@@ -156,6 +167,10 @@ function PostPanel({ post, onDeleted }: { post: PagePost; onDeleted: () => void 
           <p className="whitespace-pre-wrap text-sm">{post.message || <span className="text-ink-3">No text</span>}</p>
         )}
 
+        {stats.isError && (
+          <QueryError title="Couldn't load post insights" error={stats.error}
+            retrying={stats.isFetching} onRetry={() => stats.refetch()} />
+        )}
         <div className="grid grid-cols-4 gap-2 text-center">
           <Stat label="Views" value={metric("post_media_view")} />
           <Stat label="Reach" value={metric("post_total_media_view_unique")} />
@@ -165,8 +180,8 @@ function PostPanel({ post, onDeleted }: { post: PagePost; onDeleted: () => void 
 
         {!editing && (
           <div className="flex justify-end gap-2">
-            <Button size="sm" icon={<PenLine />} onClick={() => setEditing(true)}>Edit</Button>
-            <Button size="sm" variant="danger" icon={<Trash2 />} onClick={() => setConfirm(true)}>Delete</Button>
+            <Button size="sm" icon={<PenLine />} disabled={save.isPending || del.isPending} onClick={() => setEditing(true)}>Edit</Button>
+            <Button size="sm" variant="danger" icon={<Trash2 />} disabled={save.isPending || del.isPending} onClick={() => setConfirm(true)}>Delete</Button>
           </div>
         )}
         <Comments postId={post.id} />
@@ -219,7 +234,10 @@ function Comments({ postId }: { postId: string }) {
         <Button size="sm" variant="ghost" icon={<RefreshCw />} loading={q.isFetching} onClick={() => q.refetch()}>Refresh</Button>
       </div>
       {q.isLoading && <Skeleton className="h-12" />}
-      {q.error && <Alert>{(q.error as Error).message}</Alert>}
+      {q.error && (
+        <QueryError title="Couldn't load comments" error={q.error}
+          retrying={q.isFetching} onRetry={() => q.refetch()} />
+      )}
       {!q.isLoading && items.length === 0 && !q.error && <p className="text-xs text-ink-3">No comments.</p>}
       <ul className="space-y-2">
         {items.map((c) => (
@@ -231,19 +249,30 @@ function Comments({ postId }: { postId: string }) {
                   <span className="text-ink-3"> · {timeAgo(iso(c.created_time), now)}{c.hidden ? " · hidden" : ""}{c.likes ? ` · ${c.likes} likes` : ""}</span></p>
                 <p className="mt-0.5 whitespace-pre-wrap text-sm">{c.message}</p>
                 <div className="mt-1.5 flex flex-wrap gap-3 text-[11px] text-ink-3">
-                  {c.can_reply && <button className="inline-flex items-center gap-1 hover:text-accent" onClick={() => { setReplyTo(c.id); setText(""); }}><Reply className="size-3" />Reply</button>}
+                  {c.can_reply && (
+                    <button className="inline-flex items-center gap-1 hover:text-accent disabled:pointer-events-none disabled:opacity-50"
+                      disabled={reply.isPending} onClick={() => { setReplyTo(c.id); setText(""); }}>
+                      <Reply className="size-3" />Reply
+                    </button>
+                  )}
                   {c.can_hide && !c.is_page && (
-                    <button className="inline-flex items-center gap-1 hover:text-ink" onClick={() => hide.mutate(c)}>
+                    <button className="inline-flex items-center gap-1 hover:text-ink disabled:pointer-events-none disabled:opacity-50"
+                      disabled={hide.isPending} onClick={() => hide.mutate(c)}>
                       {c.hidden ? <><Eye className="size-3" />Unhide</> : <><EyeOff className="size-3" />Hide</>}
                     </button>
                   )}
-                  {c.can_remove && <button className="inline-flex items-center gap-1 hover:text-critical" onClick={() => setToDelete(c)}><Trash2 className="size-3" />Delete</button>}
+                  {c.can_remove && (
+                    <button className="inline-flex items-center gap-1 hover:text-critical disabled:pointer-events-none disabled:opacity-50"
+                      disabled={del.isPending} onClick={() => setToDelete(c)}>
+                      <Trash2 className="size-3" />Delete
+                    </button>
+                  )}
                 </div>
                 {replyTo === c.id && (
                   <div className="mt-2 flex gap-2">
                     <Input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Reply as your Page…" aria-label="Reply"
-                      onKeyDown={(e) => { if (e.key === "Enter" && text.trim()) reply.mutate(); }} />
-                    <Button variant="primary" size="sm" loading={reply.isPending} disabled={!text.trim()} onClick={() => reply.mutate()}>Post</Button>
+                      onKeyDown={(e) => { if (e.key === "Enter" && text.trim() && !reply.isPending) reply.mutate(); }} />
+                    <Button variant="primary" size="sm" loading={reply.isPending} disabled={!text.trim() || reply.isPending} onClick={() => reply.mutate()}>Post</Button>
                   </div>
                 )}
               </div>
@@ -265,7 +294,7 @@ function ProfileTab() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: keys.pageProfile, queryFn: api.pageProfile });
   const [f, setF] = useState<PageProfile | null>(null);
-  useEffect(() => { if (q.data) setF(q.data); }, [q.data]);
+  useEffect(() => { if (q.data) setF((prev) => prev ?? q.data); }, [q.data]);
 
   const save = useMutation({
     mutationFn: () => {
@@ -280,7 +309,10 @@ function ProfileTab() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  if (q.error) return <Alert>{(q.error as Error).message}</Alert>;
+  if (q.error && !q.data) {
+    return <QueryError title="Couldn't load Page details" error={q.error}
+      retrying={q.isFetching} onRetry={() => q.refetch()} />;
+  }
   if (!f || !q.data) return <Card className="p-5"><Skeleton className="h-48" /></Card>;
   const dirty = JSON.stringify(f) !== JSON.stringify(q.data);
   const set = (patch: Partial<PageProfile>) => setF({ ...f, ...patch });
@@ -332,8 +364,8 @@ function ProfileTab() {
             </div>
           </div>
           <div className="flex justify-end gap-2 border-t border-line pt-4">
-            <Button disabled={!dirty} onClick={() => setF(q.data!)}>Discard</Button>
-            <Button variant="primary" icon={<Save />} disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()}>Save to Facebook</Button>
+            <Button disabled={!dirty || save.isPending} onClick={() => setF(q.data!)}>Discard</Button>
+            <Button variant="primary" icon={<Save />} disabled={!dirty || save.isPending} loading={save.isPending} onClick={() => save.mutate()}>Save to Facebook</Button>
           </div>
         </div>
       </Card>
@@ -362,7 +394,10 @@ function InsightsTab() {
           options={[{ value: "7", label: "7 days" }, { value: "28", label: "28 days" }, { value: "90", label: "90 days" }]} />
       </div>
       {q.isLoading && <Skeleton className="h-40" />}
-      {q.error && <Alert>{(q.error as Error).message}</Alert>}
+      {q.error && (
+        <QueryError title="Couldn't load Page insights" error={q.error}
+          retrying={q.isFetching} onRetry={() => q.refetch()} />
+      )}
       {d && !d.available && <Alert tone="info">{d.note}</Alert>}
       {d?.available && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

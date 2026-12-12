@@ -12,6 +12,7 @@ Security
   server process: Telegram allows one poller per bot.
 """
 import asyncio
+import datetime
 import hashlib
 import hmac
 import html
@@ -19,6 +20,7 @@ import json
 import logging
 import re
 import secrets
+import threading
 import time
 
 import httpx
@@ -35,8 +37,16 @@ POLL_TIMEOUT = 30
 NOTIFY_STATUSES = (db.DRAFT, db.ESCALATED, db.ERROR, db.FOLLOW_UP)
 TEXT_LIMIT = 1200  # per quoted field; a Telegram message holds 4096 characters
 
-_client = httpx.Client(timeout=15.0)
+# trust_env=False: an ambient proxy env var must not reroute (or, if
+# malformed, crash) Telegram calls; the token is in the request path.
+_client = httpx.Client(timeout=15.0, trust_env=False)
 _bot: dict | None = None
+# Serialises actions taken from Telegram (approve/skip/reply, post approval,
+# pairing) so a double-tap or two updates handled at once cannot carry the
+# same action out twice. Polling is already sequential; this also covers
+# handle_update being called from anywhere else. It cannot stop a dashboard
+# action racing a Telegram one: that needs the claim in app.act() itself.
+_action_lock = threading.RLock()
 
 STATUS_LABEL = {
     db.DRAFT: "Waiting for your approval",
@@ -81,9 +91,10 @@ def _result(response: httpx.Response):
         data = response.json()
     except ValueError:
         raise TelegramError(f"HTTP {response.status_code}") from None
-    if not data.get("ok"):
-        raise TelegramError(str(data.get("description") or f"HTTP {response.status_code}")[:200])
-    return data["result"]
+    if not isinstance(data, dict) or not data.get("ok"):
+        description = data.get("description") if isinstance(data, dict) else None
+        raise TelegramError(str(description or f"HTTP {response.status_code}")[:200])
+    return data.get("result")
 
 
 def call(method: str, **params):
@@ -96,7 +107,10 @@ def call(method: str, **params):
 
 def owner_chat_id() -> int | None:
     value = db.get_setting("telegram_chat_id")
-    return int(value) if value else None
+    try:
+        return int(value) if value else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _is_owner(chat_id) -> bool:
@@ -134,11 +148,27 @@ def start_pairing() -> dict:
 
 
 def _try_pair(chat_id: int, code: str) -> bool:
+    with _action_lock:
+        return _try_pair_locked(chat_id, code)
+
+
+def _try_pair_locked(chat_id: int, code: str) -> bool:
     raw = db.get_setting("telegram_pair")
     if not raw:
         return False
-    pending = json.loads(raw)
-    if time.time() > pending["exp"] or not hmac.compare_digest(pending["hash"], _hash(code)):
+    try:
+        pending = json.loads(raw)
+    except ValueError:
+        return False
+    if not isinstance(pending, dict):
+        return False
+    try:
+        expires = float(pending.get("exp") or 0)
+    except (TypeError, ValueError):
+        return False
+    # Encode before comparing: stored values are ASCII, input may not be.
+    if (time.time() > expires
+            or not hmac.compare_digest(str(pending.get("hash") or "").encode(), _hash(code).encode())):
         return False
     db.delete_setting("telegram_pair")
     db.set_setting("telegram_chat_id", str(chat_id))
@@ -229,7 +259,17 @@ def _who() -> str:
 
 
 def _carry_out(event_id: int, op: str, text: str = "") -> tuple[dict | None, str]:
-    """Returns (updated event or None, short result for the owner)."""
+    """Returns (updated event or None, short result for the owner).
+
+    Held under _action_lock from the status check to the send, so approving
+    the same event twice from Telegram sends it once; the second attempt
+    re-reads the event, sees it handled, and says so.
+    """
+    with _action_lock:
+        return _carry_out_locked(event_id, op, text)
+
+
+def _carry_out_locked(event_id: int, op: str, text: str = "") -> tuple[dict | None, str]:
     from app import AlreadySent, act, graph_error_text
 
     ev = db.get_event(event_id)
@@ -252,7 +292,8 @@ def _carry_out(event_id: int, op: str, text: str = "") -> tuple[dict | None, str
     except AlreadySent:
         return None, "Already sent."
     except Exception as exc:
-        return None, f"Facebook rejected it: {graph_error_text(exc)}"
+        platform = "Instagram" if ev.get("platform") == "instagram" else "Facebook"
+        return None, f"{platform} rejected it: {graph_error_text(exc)}"
     return updated, "Sent." if action == "reply" else "Hidden."
 
 
@@ -260,7 +301,8 @@ def notify_post(post: dict) -> None:
     """Ask the owner to approve a Page post. Never raises."""
     if not enabled() or owner_chat_id() is None:
         return
-    when = (time.strftime("%d %b %H:%M", time.localtime(post["scheduled_at"]))
+    # AGENT_TIMEZONE, not the server's timezone.
+    when = (datetime.datetime.fromtimestamp(post["scheduled_at"], settings.tzinfo).strftime("%d %b %H:%M")
             if post.get("scheduled_at") else "as soon as you approve")
     text = (f"P{post['id']} · Page post for approval\nPublishes: {when}\n\n"
             f"<blockquote>{_clip(post['text'])}</blockquote>"
@@ -274,6 +316,11 @@ def notify_post(post: dict) -> None:
 
 
 def _on_post_callback(op: str, post_id: int, message: dict, answer) -> None:
+    with _action_lock:
+        _on_post_callback_locked(op, post_id, message, answer)
+
+
+def _on_post_callback_locked(op: str, post_id: int, message: dict, answer) -> None:
     import studio
 
     post = db.get_post(post_id)
@@ -281,11 +328,17 @@ def _on_post_callback(op: str, post_id: int, message: dict, answer) -> None:
         answer("That post no longer exists.", alert=True)
         return
     if op == "pd":
-        if post["status"] in (db.POST_PUBLISHED, "publishing"):
-            answer("Already published.", alert=True)
+        updated = db.update_post_if(post_id, (db.POST_PENDING, db.POST_SCHEDULED), status=db.POST_DRAFT)
+        if updated is None:
+            answer("Already handled.", alert=True)
             return
-        updated, result = db.update_post(post_id, status=db.POST_DRAFT), "Moved back to drafts."
+        result = "Moved back to drafts."
         bus.publish("post", updated)
+    elif post["status"] != db.POST_PENDING:
+        # A stale approval button must not publish a post that was edited or
+        # moved back to drafts after the message was sent.
+        answer("This post is no longer awaiting approval.", alert=True)
+        return
     else:
         try:
             updated = studio.approve(post_id)
@@ -378,7 +431,8 @@ def _on_message(message: dict) -> None:
         return
     text = (message.get("text") or "").strip()
     if text.startswith("/start "):
-        _try_pair(chat["id"], text.split(" ", 1)[1].strip())
+        if chat.get("id") is not None:
+            _try_pair(chat["id"], text.split(" ", 1)[1].strip())
         return
     if not _is_owner(chat.get("id")) or not _is_owner(message.get("from", {}).get("id")):
         return
@@ -396,9 +450,11 @@ def _on_message(message: dict) -> None:
 
 
 def handle_update(update: dict) -> None:
-    if "callback_query" in update:
+    if not isinstance(update, dict):
+        return
+    if isinstance(update.get("callback_query"), dict):
         _on_callback(update["callback_query"])
-    elif "message" in update:
+    elif isinstance(update.get("message"), dict):
         _on_message(update["message"])
 
 
@@ -407,7 +463,7 @@ async def poll_forever() -> None:
     backoff = 1
     timeout = httpx.Timeout(10.0, read=POLL_TIMEOUT + 10)
     log.info("Telegram approvals: polling for updates")
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
         while True:
             try:
                 params: dict = {"timeout": POLL_TIMEOUT, "allowed_updates": ["message", "callback_query"]}

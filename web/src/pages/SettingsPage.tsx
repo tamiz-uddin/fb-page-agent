@@ -11,7 +11,7 @@ import { ReplyTimingCard } from "@/components/app/ReplyTimingCard";
 import { LegalCard } from "@/components/app/LegalCard";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/misc";
+import { QueryError, Skeleton } from "@/components/ui/misc";
 import { Segmented } from "@/components/ui/segmented";
 import { api, type Health, type Mode } from "@/lib/api";
 import { fullTime, shortDate } from "@/lib/format";
@@ -91,13 +91,19 @@ function GeneralTab() {
 
   return (
     <Card>
+      {settings.isError && (
+        <div className="p-4 pb-0">
+          <QueryError title="Couldn't load settings" error={settings.error}
+            retrying={settings.isFetching} onRetry={() => settings.refetch()} />
+        </div>
+      )}
       <div className="divide-y divide-line">
         <SettingRow title="Agent mode" hint={current?.body ?? "Takes effect on the next message."}>
           <div role="radiogroup" aria-label="Agent mode" className="inline-flex gap-0.5 rounded-lg border border-line bg-panel-2 p-0.5">
             {MODES.map((m) => {
               const active = mode === m.value;
               return (
-                <button key={m.value} role="radio" aria-checked={active} disabled={setMode.isPending}
+                <button key={m.value} role="radio" aria-checked={active} disabled={setMode.isPending || !mode}
                   onClick={() => !active && setMode.mutate(m.value)}
                   className={cn("inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition-colors",
                     active ? "bg-panel text-ink shadow-card" : "text-ink-3 hover:text-ink")}>
@@ -144,6 +150,7 @@ function HealthCard() {
   const [checking, setChecking] = useState(false);
 
   async function recheck() {
+    if (checking) return;
     setChecking(true);
     try {
       qc.setQueryData(keys.health, await api.health(true));
@@ -160,7 +167,12 @@ function HealthCard() {
       <CardHeader title="Connection health"
         subtitle={health.data ? `Checked ${fullTime(health.data.checked_at)}` : "Checking…"}
         right={<Button size="sm" onClick={recheck} loading={checking} icon={<RefreshCw />}>Re-check</Button>} />
-      {!health.data ? (
+      {health.isError && !health.data ? (
+        <div className="p-5">
+          <QueryError title="Couldn't check the connection" error={health.error}
+            retrying={health.isFetching} onRetry={() => health.refetch()} />
+        </div>
+      ) : !health.data ? (
         <div className="space-y-3 p-5"><Skeleton className="h-5 w-1/2" /><Skeleton className="h-5 w-2/3" /></div>
       ) : (
         <HealthRows h={health.data} />

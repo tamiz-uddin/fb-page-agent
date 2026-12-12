@@ -54,10 +54,13 @@ export function PlaygroundPage() {
     const m = message.trim();
     if (!m || run.isPending) return;
     // Earlier turns become the conversation so far; only replies the agent would actually send count.
+    // The backend caps history at 40 turns, so send only the most recent ones
+    // (otherwise every message after ~21 exchanges would be rejected).
     const history: Turn[] = channel === "dm" ? entries.flatMap((e) => [
-      { role: "customer" as const, text: e.customer },
-      ...(e.decision?.action === "reply" && e.decision.reply ? [{ role: "page" as const, text: e.decision.reply }] : []),
-    ]) : [];
+      { role: "customer" as const, text: e.customer.slice(0, 2000) },
+      ...(e.decision?.action === "reply" && e.decision.reply
+        ? [{ role: "page" as const, text: e.decision.reply.slice(0, 2000) }] : []),
+    ]).slice(-38) : [];
     setEntries((es) => [...es, { customer: m }]);
     setText("");
     run.mutate({ message: m, history });
@@ -72,12 +75,13 @@ export function PlaygroundPage() {
           <CardHeader title="Conversation" icon={<FlaskConical />}
             right={
               <div className="flex items-center gap-2">
-                <Segmented label="Channel" value={channel} onChange={(c) => { setChannel(c); setEntries([]); }}
+                <Segmented label="Channel" value={channel} disabled={run.isPending}
+                  onChange={(c) => { setChannel(c); setEntries([]); }}
                   options={[
                     { value: "dm", label: <><MessageCircle className="size-4" />Message</> },
                     { value: "comment", label: <><MessageSquareText className="size-4" />Comment</> },
                   ]} />
-                <Button size="sm" variant="ghost" icon={<RotateCcw />} disabled={!entries.length}
+                <Button size="sm" variant="ghost" icon={<RotateCcw />} disabled={!entries.length || run.isPending}
                   onClick={() => setEntries([])}>New chat</Button>
               </div>
             } />
@@ -88,8 +92,8 @@ export function PlaygroundPage() {
                 action={
                   <div className="flex max-w-lg flex-wrap justify-center gap-2">
                     {SAMPLES.map((s) => (
-                      <button key={s} onClick={() => send(s)}
-                        className="rounded-full border border-line bg-panel-2/50 px-3 py-1 text-xs text-ink-2 transition-colors hover:border-line-strong hover:text-ink">
+                      <button key={s} onClick={() => send(s)} disabled={run.isPending}
+                        className="rounded-full border border-line bg-panel-2/50 px-3 py-1 text-xs text-ink-2 transition-colors hover:border-line-strong hover:text-ink disabled:pointer-events-none disabled:opacity-50">
                         {s}
                       </button>
                     ))}

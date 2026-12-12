@@ -48,7 +48,7 @@ def _open_items(limit: int = 50) -> list[dict]:
     items = []
     for e in evs:
         items.append({
-            "id": e["id"], "channel": e["channel"], "status": e["status"],
+            "id": e["id"], "channel": e["channel"], "platform": e["platform"], "status": e["status"],
             "sender": e.get("sender_name") or e.get("sender_id") or "?",
             "text": (e.get("text") or "")[:200],
             "agent_suggestion": (e.get("reply") or "")[:200],
@@ -64,18 +64,47 @@ def plan_steps_from_goal(goal: str) -> list[dict]:
     content = f"<goal>\n{goal.strip()[:2000]}\n</goal>\n\n<open_items>\n" + (
         json.dumps(items, ensure_ascii=False, indent=1) if items else "(none)") + "\n</open_items>"
     result = ask_json(PLAN_PROMPT.format(max_steps=MAX_STEPS), content, PlanOut, max_tokens=2500)
-    open_ids = {i["id"] for i in items}
+    return validate_steps(result.steps, items)
+
+
+def validate_steps(raw_steps, items: list[dict]) -> list[dict]:
+    """Keep only steps that can actually be run, in order.
+
+    Drops: steps for events that are not open, empty replies, hides that the
+    platform/channel cannot do (a DM, or any Instagram comment), and second
+    reply/hide steps for an event already acted on by an earlier step (they
+    would re-reply to a handled event). A resolve after a reply is kept.
+    """
+    from agent import hide_supported
+
+    open_by_id = {i["id"]: i for i in items}
     steps = []
-    for s in result.steps:
+    acted: set[int] = set()     # events an earlier reply/hide step already handles
+    resolved: set[int] = set()
+    for s in raw_steps:
         if s.kind == "post":
             if s.text.strip():
-                steps.append({"kind": "post", "event_id": None, "text": s.text.strip()[:4000], "reason": s.reason.strip()[:300]})
-        elif s.event_id in open_ids:
-            if s.kind == "reply" and not s.text.strip():
-                continue  # a reply without text is useless; the owner can still edit, but skip empty drafts
-            steps.append({"kind": s.kind, "event_id": s.event_id,
-                          "text": s.text.strip()[:2000] if s.kind == "reply" else "",
-                          "reason": s.reason.strip()[:300]})
+                steps.append({"kind": "post", "event_id": None, "text": s.text.strip()[:4000],
+                              "reason": s.reason.strip()[:300]})
+            continue
+        item = open_by_id.get(s.event_id)
+        if item is None:
+            continue
+        if s.kind == "hide" and not hide_supported(item.get("platform", "facebook"), item["channel"]):
+            continue
+        if s.kind == "reply" and not s.text.strip():
+            continue  # a reply without text is useless; the owner can still edit, but skip empty drafts
+        if s.kind in ("reply", "hide"):
+            if s.event_id in acted or s.event_id in resolved:
+                continue
+            acted.add(s.event_id)
+        elif s.kind == "resolve":
+            if s.event_id in resolved:
+                continue
+            resolved.add(s.event_id)
+        steps.append({"kind": s.kind, "event_id": s.event_id,
+                      "text": s.text.strip()[:2000] if s.kind == "reply" else "",
+                      "reason": s.reason.strip()[:300]})
     return steps[:MAX_STEPS]
 
 
