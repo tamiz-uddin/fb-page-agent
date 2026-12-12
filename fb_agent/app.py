@@ -31,6 +31,7 @@ import db
 import insights
 import legal
 import jobs
+import media
 import memory
 import profiles
 import studio
@@ -336,6 +337,8 @@ def handle_incoming(item: Incoming) -> None:
         thread_id=item.thread_id,
         text=item.text,
         status=db.THINKING,
+        media_kind=media.primary_kind(item.attachments),
+        media_status="skipped" if item.attachments else "none",
     )
     if ev:  # None: a retry of something already stored
         try:
@@ -347,7 +350,7 @@ def handle_incoming(item: Incoming) -> None:
                         ev = db.get_event(ev["id"]) or ev
                 except Exception as exc:
                     log.info("Profile lookup skipped: %s", type(exc).__name__)
-            _process(ev)
+            _process(ev, item.attachments)
         except Exception:
             # Never leave an event 'thinking' forever: Meta retries are deduped
             # by external_id, so a stuck event would never be seen again.
@@ -497,7 +500,7 @@ def graph_error_text(exc: Exception) -> str:
     return str(exc)[:300]
 
 
-def _process(ev: dict) -> None:
+def _process(ev: dict, attachments=()) -> None:
     bus.publish("event", ev)
     if ev["channel"] == "dm" and ev.get("sender_id") and timing.settings()["combine"]:
         for merged in db.merge_waiting(ev["platform"], ev["sender_id"], ev["id"]):
@@ -522,9 +525,20 @@ def _process(ev: dict) -> None:
             telegram_bot.notify(updated)
         return
     started = time.monotonic()
+    # Hear/see the attachment before deciding (off by default; any failure
+    # keeps the placeholder). Paused people were handled above, so their
+    # media is never sent to a provider. Bytes are not stored, only the
+    # transcript/description text on the event.
+    understanding = media.understand(attachments)
+    if attachments:
+        ev = db.update_event(ev["id"], media_kind=understanding.media_kind,
+                             media_text=understanding.media_text,
+                             media_status=understanding.media_status) or ev
     context = assistant_context(ev)
-    decision = decide(channel=ev["channel"], text=ev["text"], platform=ev["platform"], context=context,
-                      scope=training.scope())
+    decision = decide(channel=ev["channel"], text=media.prompt_text(ev["text"], understanding),
+                      platform=ev["platform"], context=context, scope=training.scope(),
+                      image=understanding.image,
+                      media_understood=bool(understanding.media_text))
     latency_ms = int((time.monotonic() - started) * 1000)
     mode = current_mode()
 

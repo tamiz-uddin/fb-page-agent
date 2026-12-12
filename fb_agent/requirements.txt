@@ -12,3 +12,4 @@ psycopg[binary]>=3.3,<4
 pyotp>=2.9,<3
 segno>=1.6,<2
 cryptography>=44
+pillow>=10,<14  # downscale images before vision calls

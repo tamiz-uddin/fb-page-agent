@@ -95,7 +95,10 @@ def history_for(ev: dict) -> str:
         if e["id"] >= ev["id"] or e["channel"] != "dm" or e["created_at"] < since:
             continue
         if e.get("text"):
-            turns.append(("them", e["text"]))
+            said = e["text"]
+            if e.get("media_text"):  # transcript/description, so follow-ups know the content
+                said = e["media_text"] if said.strip() in ("[voice message]", "[image]") else f"{said}\n{e['media_text']}"
+            turns.append(("them", said))
         # Only replies that actually went out. RESOLVED is deliberately not
         # here: resolving keeps the agent's unsent suggestion in `reply`, and
         # showing it as a "Me:" turn would tell the agent it said things that

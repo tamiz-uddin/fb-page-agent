@@ -249,7 +249,17 @@ function Exchange({ ev, now, faded }: { ev: AgentEvent; now: number; faded?: boo
   const replied = ev.reply && (sentLike || (!faded && ev.action === "reply"));
   return (
     <div className={cn("space-y-2", faded && "opacity-70")}>
-      <Bubble side="left" meta={timeAgo(ev.created_at, now)}>{ev.text}</Bubble>
+      <Bubble side="left" meta={timeAgo(ev.created_at, now)}>
+        {ev.text}
+        {ev.media_text && (
+          <span className="mt-1.5 block border-t border-line pt-1.5 text-[13px] text-ink-2">
+            {ev.media_text}
+          </span>
+        )}
+        {ev.media_kind && ev.media_status === "failed" && (
+          <span className="mt-1 block text-[11px] text-ink-3">Could not transcribe/describe this {ev.media_kind}.</span>
+        )}
+      </Bubble>
       {replied && (
         <Bubble side="right" tone={sentLike ? "sent" : "draft"}
           meta={ev.status === "follow_up"

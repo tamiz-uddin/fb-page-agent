@@ -29,6 +29,9 @@ export interface AgentEvent {
   confidence: "high" | "medium" | "low" | null;
   emotion: string | null;
   send_at?: number | null;
+  media_kind?: string | null;
+  media_text?: string | null;
+  media_status?: "none" | "ok" | "failed" | "skipped" | null;
 }
 
 export interface Training {
@@ -281,6 +284,24 @@ export interface AIConfig {
   providers: { id: AIProviderId; label: string; default_url: string; urls: { url: string; label: string }[] }[];
 }
 
+export interface MediaConfig {
+  voice_enabled: boolean;
+  image_enabled: boolean;
+  transcribe_base_url: string;
+  transcribe_model: string;
+  has_transcribe_key: boolean;
+  source: "dashboard" | ".env";
+  chat_provider: AIProviderId;
+}
+
+export interface MediaDraft {
+  voice_enabled: boolean;
+  image_enabled: boolean;
+  transcribe_base_url: string;
+  transcribe_model: string;
+  transcribe_api_key?: string | null;
+}
+
 export interface AIDraft {
   provider: AIProviderId;
   model: string;
@@ -427,6 +448,11 @@ export const api = {
   testAI: (body: AIDraft) => request<{ ok: boolean; ms?: number; error?: string }>("POST", "/ai/test", body),
   forgetAIKey: (provider: AIProviderId) => request<AIConfig>("DELETE", `/ai/key/${provider}`),
   resetAI: () => request<AIConfig>("POST", "/ai/reset"),
+  media: () => request<MediaConfig>("GET", "/media"),
+  saveMedia: (body: MediaDraft) => request<MediaConfig>("PUT", "/media", body),
+  forgetMediaKey: () => request<MediaConfig>("DELETE", "/media/key"),
+  testMedia: (kind: "vision" | "transcription") =>
+    request<{ ok: boolean; ms?: number; error?: string; description?: string }>("POST", `/media/test/${kind}`),
   knowledge: () => request<{ content: string; updated_at: number | null }>("GET", "/knowledge"),
   saveKnowledge: (content: string) =>
     request<{ content: string; updated_at: number }>("PUT", "/knowledge", { content }),

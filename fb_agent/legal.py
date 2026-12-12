@@ -96,7 +96,7 @@ def privacy_html() -> str:
 <p>This policy explains how {who} ("we") handles information when you message or comment on our Facebook Page.
 Replies are prepared by an automated assistant that we run and supervise.{country}</p>
 <h2>What we collect</h2>
-<ul><li>Messages you send to our Page and comments you post on our Page's posts.</li>
+<ul><li>Messages you send to our Page (including voice notes and images) and comments you post on our Page's posts. If voice/image understanding is enabled, a voice note is transcribed and an image is described by the AI service below; only that text is kept, never the audio or image itself.</li>
 <li>Your public name and profile picture as provided by Facebook, and the ID Facebook assigns to you for our Page.</li>
 <li>Short notes our assistant keeps to remember the conversation (for example an order you mentioned).
 It never records health, religion, politics, sexuality, ethnicity, payment or card details, passwords,
@@ -106,7 +106,7 @@ government ID numbers or exact home addresses.</li></ul>
 on our Page. We do not sell your information or use it for advertising.</p>
 <h2>Who processes it</h2>
 <ul><li><b>Meta</b> (Facebook and Messenger), which delivers the messages.</li>
-<li><b>{ai}</b>, the AI service that drafts replies. Message text and the context needed to answer are sent to it.</li>
+<li><b>{ai}</b>, the AI service that drafts replies. Message text and the context needed to answer are sent to it. If voice transcription is enabled, voice notes are also sent to the transcription service the operator configured, and images to the AI service for description.</li>
 <li>If enabled, <b>Telegram</b>, which shows us notifications so a person can approve or write replies.</li></ul>
 <h2>How long we keep it</h2>
 <p>Messages and comments are deleted automatically after {settings.retention_days} days. Notes about a person are

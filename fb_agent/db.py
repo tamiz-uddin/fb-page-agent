@@ -65,6 +65,9 @@ events = sa.Table(
     sa.Column("emotion", sa.String(20)),     # the person's main feeling, as read by the agent
     sa.Column("send_at", sa.Double),         # when a waiting reply goes out (epoch; Float is float32 on PG)
     sa.Column("follow_up", sa.Boolean),      # the waiting reply is a holding reply (becomes follow_up)
+    sa.Column("media_kind", sa.String(20)),  # audio | image | audio+image | video | file | sticker | other
+    sa.Column("media_text", sa.Text),        # transcript / image description (media bytes are never stored)
+    sa.Column("media_status", sa.String(10), nullable=False, server_default="none"),  # none|ok|failed|skipped
     sa.Index("idx_events_created", "created_at"),
     sa.Index("idx_events_status", "status"),
     sa.Index("idx_events_sender", "sender_id"),
@@ -331,7 +334,7 @@ def list_events(
     if q:
         stmt = stmt.where(sa.or_(*(
             col.icontains(q, autoescape=True)
-            for col in (events.c.text, events.c.reply, events.c.reason, events.c.sender_name)
+            for col in (events.c.text, events.c.reply, events.c.reason, events.c.sender_name, events.c.media_text)
         )))
     if before_id:
         stmt = stmt.where(events.c.id < before_id)

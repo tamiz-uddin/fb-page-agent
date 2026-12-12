@@ -9,7 +9,7 @@ from config import settings
 from fb_client import ig_reply_comment, ig_send_message
 
 from .base import Incoming, UnsupportedAction, as_dict, as_id, as_list, as_text
-from .facebook import _placeholder
+from .facebook import _attachments, _placeholder
 
 
 class InstagramConnector:
@@ -49,7 +49,8 @@ class InstagramConnector:
         text = as_text(message.get("text")) or _placeholder(message)
         if not text:
             return None
-        return Incoming(platform="instagram", channel="dm", external_id=mid, sender_id=sender_id, text=text)
+        return Incoming(platform="instagram", channel="dm", external_id=mid, sender_id=sender_id, text=text,
+                        attachments=_attachments(message))
 
     @staticmethod
     def _comment(value: dict) -> Incoming | None:

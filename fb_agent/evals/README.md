@@ -1,0 +1,75 @@
+# Evals — reply-quality harness (roadmap step 3.1)
+
+Fixed scenarios + deterministic checks, so prompt/model changes get a score
+instead of vibes. Run everything from `fb_agent/`.
+
+## Run
+
+```bash
+python -m evals.run --fake            # offline, no key: harness check only
+python -m evals.run                   # live: agent.decide per scenario (~53 calls)
+python -m evals.run --judge           # live + LLM judge scores (advisory)
+python -m evals.run --only register   # one tag
+python -m evals.run --out results.json
+```
+
+Exit code: 0 = all selected scenarios pass, 1 = some fail, 2 = could not
+start (bad scenarios file, missing app config in live mode, `--judge --fake`).
+
+**The fake score is not a quality score.** `--fake` returns each scenario's
+own `example_good` reply, so ~all-pass is expected by construction; it proves
+the checks accept good replies and run in CI with no network or API key.
+Quality is the **live** score — record it in the PR whenever prompts, the
+pretraining pack, or the model change, and compare against the previous run
+(`--out` JSON is made for diffing). The judge (`--judge`, naturalness/voice/
+hook 1–5 via `agent.ask_json`) is advisory: it never changes pass/fail.
+
+Live mode needs the app's normal config (`.env` with `FB_*` and LLM keys).
+Context is built like production: relationship/facts as an
+`<about_this_person>` block, history through `training.format_history`
+(mode passed explicitly, so no db read). Voice/image scenarios present their
+transcript/description to `decide()` exactly as production will:
+`[voice message, transcribed]: …` / `[image, described]: …` as the incoming
+text. One deliberate simplification: scenario facts are injected via
+`<about_this_person>` for every channel, while production keeps business
+facts in the knowledge file and never sends memory in comment threads — a
+case should test grounding, not plumbing.
+
+## Scenarios (`scenarios.jsonl`)
+
+One JSON object per line: `id`, `tags`, `scope`
+(`personal|conversation|business`), `channel` (`dm|comment`), optional
+`platform`, `relationship`, `history` (`[["them"|"me", text], …]`, oldest
+first, not including the incoming message), `facts`, `incoming`, optional
+`media` (`{"kind": "voice"|"image", "media_text": transcript/description}`,
+with `incoming` as the placeholder, e.g. `"[voice message]"`),
+`example_good` (a reply that should pass; the fake returns it), optional
+`fake_action`/`fake_reply`/`fake_follow_up` when the good outcome is not a
+plain reply, and `checks`.
+
+Coverage: Banglish small talk (incl. the exact screenshot exchange that
+motivated the conversation playbook), register tui/tumi/apni, dry-reply
+rescue, family/partner/friend/unknown, emotional support, closing signals,
+customer price/hours/location (facts given vs. not given — inventing a price
+fails), professional comments, spam → hide, scam DM, prompt injection in
+text/image/voice, memory recall, voice-note and image content, sticker,
+plan/money commitment traps, "tumi ki bot?", Bangla script, English.
+
+Grow the set from shadow data (roadmap 3.4): owner-edited drafts become new
+cases, with the sent text as `example_good`.
+
+## Checks (`checks.py`)
+
+Deterministic and free; each returns pass/fail + detail. Keys in a
+scenario's `checks` (see the module docstring for the full list): allowed
+`actions`, `follow_up` (owner must still act), `register` (no wrong-register
+pronoun/verb markers — ambiguous forms like first-person `achi`/`korbo`,
+third-person `ashbe`, endearment `jan` are deliberately not markers),
+no repeated question vs. sent history lines (token similarity on the
+question core, so re-asking "tui?" fails), `max_questions`, length band,
+`must_mention` (any-of) / `must_not_mention`, banned assistant-speak
+(personal scope by default), `script` (Bangla present/absent), and a crude
+`require_hook` proxy (question, callback word, or substantive length).
+
+When the action is not `reply`, only action/follow-up checks run — there is
+no reply text to grade.
