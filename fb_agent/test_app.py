@@ -800,14 +800,14 @@ def test_timing_plan_is_human_shaped():
     calm = timing.plan("kemon acho?", "bhalo, tui?", "happy", None, now, cfg, random.Random(1))
     assert now < calm["seen_at"] <= calm["typing_at"] < calm["send_at"]
     assert cfg["min_seconds"] <= calm["send_at"] - now <= cfg["max_seconds"]
-    long_reply = timing.plan("kemon acho?", "x" * 400, "happy", None, now, cfg, random.Random(1))
+    long_reply = timing.plan("kemon acho?", "x" * 100, "happy", None, now, cfg, random.Random(1))
     assert long_reply["send_at"] > calm["send_at"]  # more to type, later
-    upset = timing.plan("kemon acho?", "x" * 400, "angry", None, now, cfg, random.Random(1))
+    upset = timing.plan("kemon acho?", "x" * 100, "angry", None, now, cfg, random.Random(1))
     assert upset["send_at"] < long_reply["send_at"]  # upset people get a quicker answer
-    live = timing.plan("kemon acho?", "x" * 400, "happy", now - 30, now, cfg, random.Random(1))
+    live = timing.plan("kemon acho?", "x" * 100, "happy", now - 30, now, cfg, random.Random(1))
     assert live["send_at"] < long_reply["send_at"]  # an active chat is quicker
-    capped = timing.plan("x" * 3000, "x" * 3000, "neutral", None, now, {**cfg, "max_seconds": 60}, random.Random(1))
-    assert capped["send_at"] - now == 60
+    capped = timing.plan("x" * 3000, "x" * 3000, "neutral", None, now, {**cfg, "max_seconds": 3600}, random.Random(1))
+    assert capped["send_at"] - now == 30  # hard cap, whatever max_seconds says
     off = timing.plan("hi", "hello", cfg=({**cfg, "enabled": False}), now=now)
     assert off["send_at"] == now
 
@@ -823,7 +823,8 @@ def test_timing_sleep_hours():
     wake = timing.sleep_until(night, cfg)
     assert datetime.datetime.fromtimestamp(wake, tz).hour == 7
     p = timing.plan("hi", "hello", now=night, cfg=cfg)
-    assert p["send_at"] >= wake and p["seen_at"] == p["typing_at"]  # not even "seen" until morning
+    # Sleep hours no longer hold an auto-reply: out within the 30 s cap.
+    assert p["send_at"] <= night + 30 and p["seen_at"] <= p["typing_at"] <= p["send_at"]
     assert timing.sleep_until(datetime.datetime(2026, 12, 11, 12, 0, tzinfo=tz).timestamp(), cfg) is None
 
 

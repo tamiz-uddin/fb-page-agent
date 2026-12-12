@@ -102,6 +102,11 @@ A business Page instead? Keep scope "conversation"/"business" and copy
   Playground (which honours the switch) before turning it on live.
 - **Per-person pause**: People page > Pause 8h/24h — that person's messages become
   your drafts until you resume (stored as `contacts.paused_until`).
+- **Reply timing** (Settings > Reply timing): a human-like read/think/type
+  delay with "seen" and "typing...", hard-capped at **30 seconds** from the
+  message arriving — decision time counts against the cap, legacy settings
+  above 30 s are clamped at runtime, and sleep hours no longer hold an
+  auto-reply back (they only defer proactive follow-up drafts).
 - **Learns from your edits**: topics you keep rewriting automatically switch to
   "always ask you" (`autonomy.learn_from_edits`, runs after each of your replies).
 - **Follow-up tracker**: `GET /api/followups` + an Overview card — holding replies

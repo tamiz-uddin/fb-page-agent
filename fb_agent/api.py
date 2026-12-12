@@ -575,8 +575,8 @@ def legal_put(body: LegalBody, _: str = User) -> dict:
 
 class TimingBody(BaseModel):
     enabled: bool | None = None
-    min_seconds: int | None = Field(None, ge=0, le=600)
-    max_seconds: int | None = Field(None, ge=5, le=3600)
+    min_seconds: int | None = Field(None, ge=0, le=30)  # auto-reply wait is capped at 30 s
+    max_seconds: int | None = Field(None, ge=5, le=30)
     typing_cps: float | None = Field(None, ge=1, le=20)
     busy_chance: float | None = Field(None, ge=0, le=1)
     combine: bool | None = None
