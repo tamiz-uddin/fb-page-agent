@@ -34,6 +34,8 @@ def test_other_scopes_do_not_include_pack(client, tmp_path):
     (tmp_path / "pretraining.md").write_text("MARKER_PLAYBOOK", encoding="utf-8")
     for scope in ("business", "conversation"):
         assert "MARKER_PLAYBOOK" not in agent.system_prompt(scope=scope)
+    # Personal scope, but a public comment: playbook is DM-only.
+    assert "MARKER_PLAYBOOK" not in agent.system_prompt(scope="personal", channel="comment")
 
 
 def test_missing_pack_is_fine(client):
@@ -43,8 +45,9 @@ def test_missing_pack_is_fine(client):
 def test_shipped_pack_has_playbooks():
     pack = Path(__file__).parent / "pretraining.md"
     text = pack.read_text(encoding="utf-8")
-    for section in ("Language and script", "Relationship playbooks", "Girlfriend", "Brother / sister",
-                      "Conversation craft", "Hard rules"):
+    for section in ("The core loop: react, add, hook", "Language and script",
+                      "Register (tui / tumi / apni)", "Relationship playbooks", "Girlfriend",
+                      "Brother / sister", "Examples: dead end vs alive", "Hard rules"):
         assert section in text
 
 
