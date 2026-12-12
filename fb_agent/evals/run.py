@@ -125,6 +125,8 @@ def _validate(sc: dict, where: str) -> None:
         bad(f"register must be one of {REGISTERS}")
     if sc.get("fake_action") and sc["fake_action"] not in ACTIONS:
         bad(f"unknown fake_action: {sc['fake_action']!r}")
+    if "always_reply" in sc and not isinstance(sc["always_reply"], bool):
+        bad("always_reply must be true/false")
     if "example_bad" in sc and not isinstance(sc["example_bad"], str):
         bad("example_bad must be a string")
     if "critic_flags" in sc and not (
@@ -256,6 +258,7 @@ def live_decide(scenario: dict) -> EvalDecision:
         platform=scenario.get("platform", "facebook"),
         context=build_context(scenario),
         scope=scenario.get("scope", "conversation"),
+        always_reply=bool(scenario.get("always_reply")),
     )
     return EvalDecision(action=decision.action, reply=decision.reply,
                         follow_up=decision.follow_up, reason=decision.reason)

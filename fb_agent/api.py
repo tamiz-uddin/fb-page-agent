@@ -1094,6 +1094,7 @@ class AssistantBody(BaseModel):
     critic_enabled: bool | None = None
     critic_scope: Literal["personal_dm", "dm", "all"] | None = None
     critic_daily_cap: int | None = Field(default=None, ge=0, le=1000)
+    always_reply_enabled: bool | None = None
 
 
 @router.put("/assistant")
@@ -1271,7 +1272,10 @@ async def playground(body: PlaygroundBody, _: str = User) -> dict:
     if body.use_voice:
         context = training.context() + await run_in_threadpool(voice.context_for, body.text, body.channel)
     context += training.format_history([("them" if t.role == "customer" else "me", t.text) for t in body.history])
-    decision = await run_in_threadpool(decide, body.channel, body.text, body.platform, context, training.scope())
+    scope = training.scope()
+    always = body.channel == "dm" and scope == "personal" and autonomy.always_reply_enabled()
+    decision = await run_in_threadpool(
+        decide, body.channel, body.text, body.platform, context, scope, None, False, always)
     return {**decision.model_dump(), "latency_ms": int((time.monotonic() - started) * 1000)}
 
 
