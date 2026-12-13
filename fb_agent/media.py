@@ -21,7 +21,10 @@ import base64
 import io
 import json
 import logging
+import math
+import struct
 import time
+import wave
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlparse
 
@@ -45,6 +48,13 @@ _META_HOSTS = (".fbsbx.com", ".fbcdn.net", ".facebook.com", ".instagram.com", ".
 _K_CONFIG = "media_config"
 _K_KEY = "media_transcribe_key"
 
+# Mistral does both jobs with one key: Voxtral transcribes voice notes and a
+# vision chat model (Magistral / Mistral Small / Pixtral) describes images.
+MISTRAL_BASE_URL = "https://api.mistral.ai/v1"
+MISTRAL_HOSTS = {"api.mistral.ai", "api.eu.mistral.ai", "api.us.mistral.ai"}
+MISTRAL_TRANSCRIBE_MODEL = "voxtral-mini-latest"  # alias: tracks current Voxtral Mini
+_VISION_MODEL_HINTS = ("magistral", "pixtral", "mistral-small", "mistral-medium", "mistral-large")
+
 # Tiny 1x1 red PNG for the vision capability test button.
 _TEST_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
@@ -62,6 +72,7 @@ class MediaConfig:
     transcribe_model: str
     transcribe_api_key: str
     source: str  # "dashboard" or ".env"
+    key_source: str = ""  # "mistral" when reusing the saved Mistral chat key
 
     @property
     def transcription_ready(self) -> bool:
@@ -87,6 +98,31 @@ def _stored_key(base_url: str) -> str:
     return ""
 
 
+def _resolve_key(base_url: str) -> tuple[str, str]:
+    """(key, source) for a transcription address.
+
+    A key entered for transcription wins. Otherwise, on a Mistral host only,
+    the already-saved Mistral chat key is reused server-side so the owner
+    never pastes the same key twice. The host check is the safety: point the
+    address anywhere else and the Mistral key stops applying."""
+    key = _stored_key(base_url)
+    if key:
+        return key, "transcription"
+    if _host(base_url) in MISTRAL_HOSTS:
+        key = ai_provider.saved_key("mistral", base_url)
+        if key:
+            return key, "mistral"
+    return "", ""
+
+
+def _mistral_base() -> str:
+    """The Mistral address matching the chat provider's region, else global."""
+    chat = ai_provider.current()
+    if chat.provider == "mistral" and _host(chat.base_url) in MISTRAL_HOSTS:
+        return chat.base_url.rstrip("/")
+    return MISTRAL_BASE_URL
+
+
 def config() -> MediaConfig:
     raw = db.get_setting(_K_CONFIG)
     try:
@@ -95,19 +131,46 @@ def config() -> MediaConfig:
         c = None
     if isinstance(c, dict):
         base = str(c.get("transcribe_base_url") or "")
+        key, key_source = _resolve_key(base)
         return MediaConfig(bool(c.get("voice_enabled")), bool(c.get("image_enabled")), base,
-                           str(c.get("transcribe_model") or ""), _stored_key(base), "dashboard")
+                           str(c.get("transcribe_model") or ""), key, "dashboard", key_source)
     base = settings.transcribe_base_url or "https://api.openai.com/v1"
+    key, key_source = _resolve_key(base)
     return MediaConfig(settings.media_voice_enabled, settings.media_image_enabled, base,
-                       settings.transcribe_model, _stored_key(base), ".env")
+                       settings.transcribe_model, key, ".env", key_source)
+
+
+def vision_known(provider: str, model: str) -> bool:
+    """Chat models known to accept image input (Magistral Small from 2509,
+    Mistral Small/Medium/Large, Pixtral). Unknown models still get the
+    text-only retry fallback; this only drives honest UI copy."""
+    return provider == "mistral" and any(h in (model or "").lower() for h in _VISION_MODEL_HINTS)
 
 
 def public() -> dict:
     c = config()
+    chat = ai_provider.current()
     return {"voice_enabled": c.voice_enabled, "image_enabled": c.image_enabled,
             "transcribe_base_url": c.transcribe_base_url, "transcribe_model": c.transcribe_model,
             "has_transcribe_key": bool(c.transcribe_api_key), "source": c.source,
-            "chat_provider": ai_provider.current().provider}
+            "chat_provider": chat.provider, "chat_model": chat.model,
+            "mistral_available": bool(ai_provider.saved_key("mistral", _mistral_base())),
+            "using_mistral_key": c.key_source == "mistral",
+            "vision_known": vision_known(chat.provider, chat.model)}
+
+
+def use_mistral_preset() -> dict:
+    """One click: Mistral for both — Voxtral transcription reusing the saved
+    Mistral chat key, image understanding via the Mistral chat model."""
+    base = _mistral_base()
+    if not ai_provider.saved_key("mistral", base):
+        raise ai_provider.ConfigError(
+            "Save your Mistral API key in the AI provider card first, then use this preset.")
+    db.set_setting(_K_CONFIG, json.dumps({
+        "voice_enabled": True, "image_enabled": True,
+        "transcribe_base_url": base, "transcribe_model": MISTRAL_TRANSCRIBE_MODEL,
+    }))
+    return public()
 
 
 def save(values: dict) -> dict:
@@ -201,32 +264,53 @@ _AUDIO_EXT = {"audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/ogg": "ogg", "audi
               "audio/x-wav": "wav", "audio/webm": "webm", "audio/aac": "aac", "video/mp4": "mp4"}
 
 
-def transcribe(data: bytes, ctype: str, cfg: MediaConfig | None = None,
-               transport: httpx.BaseTransport | None = None) -> str:
-    """OpenAI-compatible /audio/transcriptions. Raises MediaError on failure."""
-    cfg = cfg or config()
+_TRANSCRIBE_HINTS = {
+    401: "the transcription API key was rejected",
+    403: "this key is not allowed to use that transcription model",
+    404: "transcription model or address not found",
+    429: "transcription rate limited or out of quota",
+}
+
+
+def _transcribe_text(data: bytes, ctype: str, cfg: MediaConfig,
+                     transport: httpx.BaseTransport | None = None) -> str:
+    """POST /audio/transcriptions; returns the text (possibly empty)."""
     if not cfg.transcription_ready:
         raise MediaError("transcription is not configured")
     ext = _AUDIO_EXT.get(ctype, "m4a")
+    # Mistral Voxtral takes model + file (language auto-detected, incl.
+    # Bangla); OpenAI-only fields like response_format are left out for it.
+    fields = {"model": cfg.transcribe_model}
+    if _host(cfg.transcribe_base_url) not in MISTRAL_HOSTS:
+        fields["response_format"] = "json"
     try:
         with httpx.Client(timeout=PROVIDER_TIMEOUT, trust_env=False, transport=transport) as client:
             resp = client.post(
                 f"{cfg.transcribe_base_url.rstrip('/')}/audio/transcriptions",
                 headers={"Authorization": f"Bearer {cfg.transcribe_api_key}"},
-                data={"model": cfg.transcribe_model, "response_format": "json"},
+                data=fields,
                 files={"file": (f"voice.{ext}", data, ctype or "audio/mp4")},
             )
     except httpx.HTTPError as exc:
         raise MediaError(f"transcription unreachable ({type(exc).__name__})") from None
     if resp.status_code != 200:
-        raise MediaError(f"transcription answered {resp.status_code}")
+        hint = _TRANSCRIBE_HINTS.get(resp.status_code, "check the address, model and key")
+        raise MediaError(f"transcription answered {resp.status_code}: {hint}")
     try:
         text = str(resp.json().get("text") or "").strip()
     except ValueError:
         raise MediaError("transcription answer was not JSON") from None
+    return text[:MAX_MEDIA_TEXT]
+
+
+def transcribe(data: bytes, ctype: str, cfg: MediaConfig | None = None,
+               transport: httpx.BaseTransport | None = None) -> str:
+    """OpenAI-compatible /audio/transcriptions (incl. Mistral Voxtral).
+    Raises MediaError on failure."""
+    text = _transcribe_text(data, ctype, cfg or config(), transport)
     if not text:
         raise MediaError("transcription was empty")
-    return text[:MAX_MEDIA_TEXT]
+    return text
 
 
 # --- Image understanding --------------------------------------------------------
@@ -282,7 +366,7 @@ def describe_image(data: bytes, ctype: str) -> str:
                 ]}])
             text = "".join(block.text for block in resp.content if getattr(block, "type", "") == "text")
     except Exception as exc:  # noqa: BLE001 - provider errors never block a reply
-        raise MediaError(f"image description failed ({type(exc).__name__})") from None
+        raise MediaError(f"image description failed: {ai_provider.explain_error(exc)}") from None
     text = (text or "").strip()
     if not text:
         raise MediaError("image description was empty")
@@ -300,22 +384,34 @@ def test_vision() -> dict:
             "description": description[:200]}
 
 
-def test_transcription() -> dict:
-    """Dashboard check that transcription config is complete and the endpoint
-    answers (models list; no audio is sent)."""
+def _test_wav() -> bytes:
+    """Half a second of soft 440 Hz tone: the smallest honest transcription
+    test (validates address + key + model, costs a fraction of a cent)."""
+    rate, frames = 16_000, 8_000
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(b"".join(
+            struct.pack("<h", int(6000 * math.sin(2 * math.pi * 440 * i / rate)))
+            for i in range(frames)))
+    return out.getvalue()
+
+
+def test_transcription(transport: httpx.BaseTransport | None = None) -> dict:
+    """Dashboard test: transcribe a tiny generated tone, so a pass proves the
+    address, key AND model all work (not just that the host answers). The
+    tone has no speech, so empty text is a pass."""
     cfg = config()
     if not cfg.transcription_ready:
-        return {"ok": False, "error": "Set the transcription address, model and API key first."}
+        return {"ok": False, "error": "Set the transcription address, model and API key first "
+                                      "(or use the Mistral preset)."}
     started = time.monotonic()
     try:
-        with httpx.Client(timeout=15.0, trust_env=False) as client:
-            resp = client.get(f"{cfg.transcribe_base_url.rstrip('/')}/models",
-                              headers={"Authorization": f"Bearer {cfg.transcribe_api_key}"})
-    except httpx.HTTPError as exc:
-        return {"ok": False, "error": f"Could not reach the transcription address ({type(exc).__name__})."}
-    if resp.status_code != 200:
-        return {"ok": False, "error": f"The transcription address answered {resp.status_code} "
-                                      "(check the address and key)."}
+        _transcribe_text(_test_wav(), "audio/wav", cfg, transport)
+    except MediaError as exc:
+        return {"ok": False, "error": f"Transcription test failed — {exc}."}
     return {"ok": True, "ms": round((time.monotonic() - started) * 1000)}
 
 

@@ -164,7 +164,10 @@ A business Page instead? Keep scope "conversation"/"business" and copy
 - **Voice/image understanding** (optional, off by default; Settings > AI > Voice & images):
   voice notes are transcribed via an OpenAI-compatible `/audio/transcriptions` endpoint
   (own key/model, `TRANSCRIBE_*` in .env) and images described by the chat model if it is
-  vision-capable, before the agent replies. Only the transcript/description text is stored
+  vision-capable, before the agent replies. With Mistral as the chat provider, the
+  **Use Mistral for both** button sets Voxtral (`voxtral-mini-latest`) transcription reusing
+  your saved Mistral key (never sent to any other host) and image understanding via your
+  Mistral chat model (Magistral/Mistral Small/Pixtral are vision-capable). Only the transcript/description text is stored
   on the event (shown in Inbox/Activity, used by memory, purged with retention); media
   bytes are never stored. Any failure falls back to the placeholder. See `ROADMAP.md`.
 - **Evals**: `python -m evals.run --fake` checks the harness offline; `python -m evals.run`
