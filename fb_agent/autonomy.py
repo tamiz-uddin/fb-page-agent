@@ -6,11 +6,15 @@
 - Per-person limit: at most N automatic replies to one person per hour.
 - Circuit breaker: several failed sends in a few minutes switch the global
   mode to review and tell the owner.
-- Always-reply (owner opt-in, off by default, personal DMs): every genuine
-  message gets a sent reply — trust rules, low confidence, the per-person
-  rate limit, review mode and a critic hold no longer wait for approval.
-  Dry-run still blocks (it is the owner's test switch), and per-person
-  pause / sleep-hours queue are enforced in app.py, not here.
+- Auto-reply guarantee (personal DMs): in Auto mode every genuine message
+  gets a sent reply, based on the stored relationship and the mood — trust
+  rules (including topics learn_from_edits flipped to "always ask"), low
+  confidence, the per-person rate limit and a critic hold no longer wait
+  for approval. The old opt-in "Always reply" toggle is now redundant in
+  Auto mode; it only extends the same guarantee into Review-first mode
+  (send without waiting). Dry-run previews the guaranteed reply but never
+  sends (it is the owner's test switch). Per-person pause is enforced in
+  app.py, not here; spam/scam, comments and business scopes are unchanged.
 """
 import json
 import logging
@@ -32,11 +36,37 @@ BREAKER_WINDOW = 600
 
 
 def always_reply_enabled() -> bool:
-    """Owner opt-in; dashboard value wins, ALWAYS_REPLY_ENABLED is the default."""
+    """The Always-reply toggle: extends the Auto guarantee into Review-first
+    mode. Auto mode guarantees personal-DM replies with or without it.
+    Dashboard value wins, ALWAYS_REPLY_ENABLED is the default."""
     import config
 
     raw = db.get_setting("always_reply_enabled")
     return (raw == "true") if raw is not None else config.settings.always_reply_enabled
+
+
+def guarantee_active(mode: str, channel: str, scope: str,
+                     toggle: bool | None = None) -> bool:
+    """Whether the reply guarantee shapes the decision (prompt + conversion
+    + critic bridge) for this message. Personal DMs only: Auto mode always,
+    Dry-run as a preview of Auto, Review-first only with the Always-reply
+    toggle on. Comments and business/conversation scopes never."""
+    if channel != "dm" or scope != "personal":
+        return False
+    if mode in ("auto", "dry_run"):
+        return True
+    if mode == "review":
+        return always_reply_enabled() if toggle is None else toggle
+    return False
+
+
+def send_guarantee_active(mode: str, channel: str, scope: str,
+                          toggle: bool | None = None) -> bool:
+    """Whether the guaranteed reply may actually send without approval.
+    Same as guarantee_active except Dry-run never sends. Recomputed at send
+    time in app.py, so switching Auto -> Review-first while the model was
+    deciding still holds the reply as a draft (toggle off)."""
+    return mode != "dry_run" and guarantee_active(mode, channel, scope, toggle)
 
 
 def settings() -> dict:
@@ -92,11 +122,12 @@ def may_send(decision: Decision, mode: str, ev: dict,
     A critic "escalate" verdict (Phase 3) forces owner review regardless of
     trust rule or mode; "ok"/"revised" leave the normal rules in charge.
 
-    always_reply (owner opt-in, personal DMs only — the caller scopes it):
-    a reply sends without approval whatever the trust rule, confidence,
-    rate limit, review mode or critic verdict say. Dry-run still blocks:
-    it is the owner's explicit test switch, and Always-reply must never
-    turn a test into a real send. Hides keep the normal rules.
+    always_reply (the send guarantee, personal DMs only — the caller scopes
+    it via send_guarantee_active: Auto mode always, Review-first only with
+    the Always-reply toggle): a reply sends without approval whatever the
+    trust rule, confidence, rate limit or critic verdict say. Dry-run still
+    blocks: it is the owner's explicit test switch, and the guarantee must
+    never turn a test into a real send. Hides keep the normal rules.
     """
     if mode == "dry_run":
         return False, None
@@ -137,6 +168,9 @@ def _manual_trust() -> dict:
 
 def learn_from_edits() -> list[str]:
     """Topics the owner keeps rewriting become 'review' automatically. Returns the changed topics.
+    A learned 'review' topic still cannot hold a personal DM in Auto mode
+    (the guarantee bypasses trust rules there); it applies in Review-first
+    with the toggle off, and to comments/business as before.
 
     The rate is rewrites / agent-drafted replies (see db.topic_edit_stats),
     over the last EDIT_WINDOW_DAYS only, and a trust level the owner set by

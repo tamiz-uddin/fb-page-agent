@@ -25,9 +25,9 @@ export function SecurityCard() {
         <span className={cn("grid size-10 place-items-center rounded-xl", on ? "bg-good/12 text-good" : "bg-warning/12 text-warning")}>
           {on ? <ShieldCheck className="size-5" /> : <ShieldOff className="size-5" />}
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-48">
           <p className="text-sm font-medium">Two-step sign-in</p>
-          {!status.data ? <Skeleton className="mt-1 h-4 w-48" /> : (
+          {!status.data ? <Skeleton className="mt-1 h-4 w-48 max-w-full" /> : (
             <p className="mt-0.5 text-xs text-ink-3">
               {on
                 ? `On. ${status.data.recovery_codes_left} recovery code${status.data.recovery_codes_left === 1 ? "" : "s"} left.`
@@ -36,7 +36,7 @@ export function SecurityCard() {
           )}
         </div>
         {status.data && (on ? (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button size="sm" icon={<KeyRound />} onClick={() => setOpen("codes")}>New recovery codes</Button>
             <Button size="sm" variant="danger" onClick={() => setOpen("disable")}>Turn off</Button>
           </div>
@@ -77,8 +77,8 @@ export function SecurityCard() {
 function DialogHeader({ title, description }: { title: string; description?: string }) {
   return (
     <div className="flex items-start justify-between gap-4 border-b border-line px-4 py-3">
-      <div>
-        <DialogTitle className="text-base font-semibold">{title}</DialogTitle>
+      <div className="min-w-0">
+        <DialogTitle className="break-words text-base font-semibold">{title}</DialogTitle>
         {description && <DialogDescription className="mt-1 text-xs text-ink-3">{description}</DialogDescription>}
       </div>
       <CloseButton />
@@ -115,7 +115,7 @@ function SetupFlow({ onDone }: { onDone: () => void }) {
                 <QueryError className="mt-3" title="Couldn't start two-step setup" error={setup.error}
                   retrying={setup.isFetching} onRetry={() => setup.refetch()} />
               ) : !setup.data ? (
-                <Skeleton className="mt-3 size-44" />
+                <Skeleton className="mt-3 size-44 max-w-full" />
               ) : (
                 <QrAndSecret setup={setup.data} />
               )}
@@ -145,7 +145,7 @@ function QrAndSecret({ setup }: { setup: TwoFactorSetup }) {
   const [shown, setShown] = useState(false);
   return (
     <div className="mt-3 flex flex-wrap items-start gap-4">
-      <img src={setup.qr_svg} alt="QR code for your authenticator app" className="size-44 rounded-xl border border-line bg-white p-1" />
+      <img src={setup.qr_svg} alt="QR code for your authenticator app" className="size-44 max-w-full rounded-xl border border-line bg-white p-1" />
       <div className="min-w-0 flex-1 space-y-2 text-xs text-ink-3">
         <p>Can't scan? Type this key into the app instead.</p>
         {shown ? (
@@ -183,7 +183,7 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
       <DialogHeader title="Save your recovery codes" description="If you lose your phone, each of these lets you sign in once. They are shown only now." />
       <div className="space-y-4 p-4">
         <ul className="grid grid-cols-2 gap-2 rounded-xl border border-line bg-panel-2 p-4 font-mono text-sm">
-          {codes.map((c) => <li key={c} className="tabular text-center tracking-wider">{c}</li>)}
+          {codes.map((c) => <li key={c} className="tabular min-w-0 break-all text-center tracking-wider">{c}</li>)}
         </ul>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" icon={copied ? <Check /> : <Copy />}

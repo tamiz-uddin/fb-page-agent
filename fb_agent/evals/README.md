@@ -9,6 +9,7 @@ instead of vibes. Run everything from `fb_agent/`.
 python -m evals.run --fake            # offline, no key: harness check only
 python -m evals.run                   # live: agent.decide per scenario (~69 calls)
 python -m evals.run --fake --only critic  # seeded bad drafts the critic must catch
+python -m evals.run --fake --only auto-guarantee  # Auto-mode relation/mood guarantee
 python -m evals.run --judge           # live + LLM judge scores (advisory)
 python -m evals.run --only register   # one tag
 python -m evals.run --out results.json
@@ -58,6 +59,16 @@ decision reply are reported (`critic-would-hold: …`, `critic_flagged_replies`
 in `--out` JSON) but do not gate, because in production a flagged reply is
 revised or held for the owner, not failed.
 
+Auto-guarantee cases (tag `auto-guarantee`, `always_reply: true` = the
+Auto-mode personal-DM guarantee): partner marriage/flirty, friend very
+personal and sensitive-serious, family sensitive, unknown sensitive — each
+must reply, answer the actual question (`no_deflection` check: no "needs
+you" / "parbo na" dodges), keep register, and flag `follow_up` where the
+owner must see it after sending. `fake_model_action: "ignore"` and
+`provider_failure: true` simulate a model ignore-attempt and a provider
+refusal/error in fake mode, running the real deterministic guarantee
+fallback; live mode runs them as normal guarantee scenarios.
+
 Coverage: Banglish small talk (incl. the exact screenshot exchange that
 motivated the conversation playbook), register tui/tumi/apni, dry-reply
 rescue, family/partner/friend/unknown, emotional support, closing signals,
@@ -85,7 +96,8 @@ pronoun/verb markers — ambiguous forms like first-person `achi`/`korbo`,
 third-person `ashbe`, endearment `jan` are deliberately not markers),
 no repeated question vs. sent history lines (token similarity on the
 question core, so re-asking "tui?" fails), `max_questions`, length band,
-`must_mention` (any-of) / `must_not_mention`, banned assistant-speak
+`must_mention` (any-of) / `must_not_mention`, `no_deflection` (no dodging a
+personal question), banned assistant-speak
 (personal scope by default), `script` (Bangla present/absent), and a crude
 `require_hook` proxy (question, callback word, or substantive length).
 

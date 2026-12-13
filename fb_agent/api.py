@@ -1262,6 +1262,9 @@ class PlaygroundBody(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     use_voice: bool = True  # training: persona, rules and voice
     history: list[Turn] = Field(default_factory=list, max_length=40)
+    # Stored relationship to preview the Auto guarantee playbook for
+    # (e.g. "partner, adult 18+"); empty = unknown person.
+    relationship: str = Field(default="", max_length=200)
 
 
 @router.post("/playground")
@@ -1273,9 +1276,12 @@ async def playground(body: PlaygroundBody, _: str = User) -> dict:
         context = training.context() + await run_in_threadpool(voice.context_for, body.text, body.channel)
     context += training.format_history([("them" if t.role == "customer" else "me", t.text) for t in body.history])
     scope = training.scope()
-    always = body.channel == "dm" and scope == "personal" and autonomy.always_reply_enabled()
+    # The Playground previews Auto mode: a genuine personal DM always gets
+    # the guaranteed relation/mood reply, toggle or not. Nothing is sent.
+    always = body.channel == "dm" and scope == "personal"
     decision = await run_in_threadpool(
-        decide, body.channel, body.text, body.platform, context, scope, None, False, always)
+        decide, body.channel, body.text, body.platform, context, scope, None, False, always,
+        body.relationship)
     return {**decision.model_dump(), "latency_ms": int((time.monotonic() - started) * 1000)}
 
 

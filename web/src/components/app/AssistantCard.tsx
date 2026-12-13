@@ -42,7 +42,7 @@ export function AssistantCard() {
   const s = q.data;
 
   return (
-    <Card>
+    <Card className="@container">
       <CardHeader title="Assistant" icon={<Brain />}
         subtitle="How much the agent may do on its own, what it remembers, and the daily summary." />
       {q.isError && !s ? (
@@ -51,8 +51,11 @@ export function AssistantCard() {
             retrying={q.isFetching} onRetry={() => q.refetch()} />
         </div>
       ) : !s ? <div className="space-y-3 p-4"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-40 w-full" /></div> : (
-        <div className="grid gap-8 p-4 lg:grid-cols-2">
-          <div>
+        // Two columns only when the card itself is wide enough for them: the
+        // viewport is not a proxy, since the sidebar + settings nav leave this
+        // card ~544px at lg. Below 42rem the sections stack full-width.
+        <div className="grid gap-6 p-4 @min-[42rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="min-w-0">
             <p className="text-sm font-medium">Trust per topic</p>
             <p className="mb-3 mt-0.5 text-xs text-ink-3">
               "Send if sure" replies on its own when the agent is highly confident, even in Review first mode.
@@ -61,15 +64,15 @@ export function AssistantCard() {
             <ul className="divide-y divide-line rounded-xl border border-line">
               {Object.entries(s.trust).map(([topic, rule]) => (
                 <li key={topic} className="flex items-center justify-between gap-3 px-3 py-1.5">
-                  <span className="text-sm capitalize text-ink-2">{topic}</span>
-                  <Select label={`Trust for ${topic}`} value={rule} options={RULES} className="h-8 w-40 text-xs"
+                  <span className="min-w-0 flex-1 break-words text-sm capitalize text-ink-2">{topic}</span>
+                  <Select label={`Trust for ${topic}`} value={rule} options={RULES} className="h-8 w-36 shrink-0 text-xs sm:text-xs"
                     disabled={save.isPending}
                     onChange={(v) => save.mutate({ trustChange: [topic, v] })} />
                 </li>
               ))}
             </ul>
           </div>
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <Row label="Remember people" hint="Keep a summary and facts about each person from direct messages.">
               <OnOff value={s.memory_enabled} label="Remember people" disabled={save.isPending} onChange={(v) => save.mutate({ memory_enabled: v })} />
             </Row>
@@ -82,7 +85,7 @@ export function AssistantCard() {
             {s.critic_enabled && (
               <>
                 <Row label="Self-check scope" hint="Which auto-send replies get checked. Personal DMs is the safe starting point.">
-                  <Select label="Self-check scope" value={s.critic_scope} options={CRITIC_SCOPES} className="h-8 w-40 text-xs"
+                  <Select label="Self-check scope" value={s.critic_scope} options={CRITIC_SCOPES} className="h-8 w-40 shrink-0 text-xs sm:text-xs"
                     disabled={save.isPending}
                     onChange={(v) => save.mutate({ critic_scope: v })} />
                 </Row>
@@ -99,8 +102,8 @@ export function AssistantCard() {
                 </Row>
               </>
             )}
-            <Row label="Always reply (personal DMs)"
-              hint="On: the agent answers every genuine personal DM itself — any mood (funny, romantic, sad, angry), bridging unclear context instead of ignoring it or waiting for your approval. Trust rules, low confidence, the hourly limit, Review-first and the self-check no longer hold replies (the self-check may still revise once). Still respected: per-person pause, sleep hours, and Dry run. Spam/scam is still not answered. Hard boundaries stay: sexual/flirty matching only with a person stored as your partner AND marked adult (18+) in People notes/tags — otherwise it bridges non-sexually; never minors, never commitments (money/plans get a non-committal reply + follow-up for you), crisis gets a caring reply, illegal requests are deflected, and it never claims to be human. Test it in the Playground first.">
+            <Row label="Always reply in Review-first too"
+              hint="Auto mode already replies to every genuine personal DM — partner, friend, family or unknown, mood-matched, sensitive questions included — with no ignore and no waiting. Turn this on only if Review-first should also send personal replies without your approval. Pause and Dry run still apply; spam/scam is not answered. Flirty matching only with a partner marked adult (18+) in People; money/plans get a non-committal reply flagged for you.">
               <OnOff value={s.always_reply_enabled} label="Always reply" disabled={save.isPending} onChange={(v) => save.mutate({ always_reply_enabled: v })} />
             </Row>
             <Row label="Write in my voice" hint="Use your style profile and past replies (see Training).">
@@ -118,14 +121,14 @@ export function AssistantCard() {
               </form>
             </Row>
             <Row label="Daily summary on Telegram" hint="What came in, what was handled, and what is waiting (server time).">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <OnOff value={s.digest_enabled} label="Daily summary" disabled={save.isPending} onChange={(v) => save.mutate({ digest_enabled: v })} />
-                <Select label="Summary time" value={String(s.digest_hour)} options={HOURS} className="h-8 w-24 text-xs"
+                <Select label="Summary time" value={String(s.digest_hour)} options={HOURS} className="h-8 w-20 shrink-0 text-xs sm:text-xs"
                   disabled={save.isPending}
                   onChange={(v) => save.mutate({ digest_hour: Number(v) })} />
               </div>
             </Row>
-            <p className="text-xs text-ink-3">
+            <p className="break-words text-xs text-ink-3">
               Safety: if several replies fail to send within 10 minutes, the agent switches itself to Review first and tells
               you on Telegram. Send /pause or /resume to the bot at any time.
             </p>
@@ -137,13 +140,18 @@ export function AssistantCard() {
 }
 
 function Row({ label, hint, children }: { label: string; hint: string; children: React.ReactNode }) {
+  // The label must be flex-1/min-w-0 (basis 0), not sized by its long hint:
+  // otherwise its max-content base size starves the control, and a segmented
+  // control (overflow-x-auto => zero automatic minimum) shrinks and clips
+  // its own options instead of the hint wrapping. The control never shrinks;
+  // when label + control cannot share a line, the control wraps below.
   return (
-    <div className="flex items-start justify-between gap-4">
-      <div>
-        <p className="text-sm font-medium">{label}</p>
-        <p className="mt-0.5 text-xs text-ink-3">{hint}</p>
+    <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+      <div className="min-w-0 flex-1 basis-36">
+        <p className="break-words text-sm font-medium">{label}</p>
+        <p className="mt-0.5 break-words text-xs text-ink-3">{hint}</p>
       </div>
-      {children}
+      <div className="ml-auto shrink-0">{children}</div>
     </div>
   );
 }

@@ -26,6 +26,11 @@ Scenario "checks" keys (all optional except that a useful case sets some):
                    set true/false to override.
   script           "bangla" -> reply must contain Bangla script;
                    "latin"  -> reply must contain none.
+  no_deflection    true -> reply must not dodge a personal question
+                   ("needs you", "owner will answer", "ei bepare kotha bolte
+                   parbo na", "can't talk about this", ...). The Auto-reply
+                   guarantee scenarios set this: the actual question must
+                   be answered in character.
   require_hook     reply must contain a question, a must_mention term, or be
                    longer than HOOK_LENGTH chars. A crude proxy for "gives
                    them something to answer / reacts with substance", kept
@@ -89,6 +94,19 @@ REGISTER_MARKERS = {
         "করুন", "বলুন",
     },
 }
+# Deflection: phrases that dodge a clear personal question instead of
+# answering it in character (mirrors guarantee.DEFLECTION_PHRASES; kept
+# local so checks stay importable without the app).
+DEFLECTION_PHRASES = (
+    "needs you", "need you to answer", "owner will", "owner ke",
+    "o nije bolbe", "o ashle bolbe", "o eshe bolbe", "ami bolte parbo na",
+    "bolte parbo na", "ei bepare kotha bolte parbo na",
+    "kotha bolte parbo na", "can't talk about", "cannot talk about",
+    "can't discuss", "cannot discuss", "not comfortable talking",
+    "pore kotha hobe", "pore bolbo", "bujhlam na", "bujhte parchi na",
+    "i don't understand",
+)
+
 # Assistant-speak: phrases no friend texts, that mark a reply as a bot the
 # moment they land in a personal chat.
 BANNED_PHRASES = (
@@ -259,6 +277,15 @@ def check_must_not_mention(spec: dict, reply: str) -> CheckResult | None:
                        f"mentioned forbidden {hit}" if hit else "clean")
 
 
+def check_no_deflection(spec: dict, reply: str) -> CheckResult | None:
+    if not spec.get("no_deflection"):
+        return None
+    low = reply.lower()
+    hit = [p for p in DEFLECTION_PHRASES if p in low]
+    return CheckResult("no_deflection", not hit,
+                       f"deflection {hit}" if hit else "answered, no deflection")
+
+
 def check_banned(scenario: dict, spec: dict, reply: str) -> CheckResult | None:
     enabled = spec.get("banned", scenario.get("scope") == "personal")
     if not enabled:
@@ -307,6 +334,7 @@ def run_checks(scenario: dict, action: str, reply: str,
             check_length(scenario, spec, reply),
             check_must_mention(spec, reply),
             check_must_not_mention(spec, reply),
+            check_no_deflection(spec, reply),
             check_banned(scenario, spec, reply),
             check_script(spec, reply),
             check_hook(spec, reply),

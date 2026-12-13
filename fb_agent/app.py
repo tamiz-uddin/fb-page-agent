@@ -171,11 +171,26 @@ def _paused_reason(contact: dict) -> str:
     return f"You paused the agent for this person until {until}. Reply yourself from the Inbox."
 
 
-def _always_reply_active(ev: dict) -> bool:
-    """Always-reply applies to personal DMs only (comments/business keep
-    today's rules). Pause, sleep queue and dry-run still override it."""
-    return (ev.get("channel") == "dm" and training.scope() == "personal"
-            and autonomy.always_reply_enabled())
+def _always_reply_active(ev: dict, mode: str | None = None) -> bool:
+    """Send guarantee for this event: personal DMs in Auto mode always, in
+    Review-first only with the Always-reply toggle (comments/business keep
+    today's rules). Pause and dry-run still override it."""
+    return autonomy.send_guarantee_active(mode or current_mode(),
+                                          ev.get("channel") or "",
+                                          training.scope())
+
+
+def _stored_relationship(ev: dict) -> str:
+    """Stored relationship/notes/tags for the guarantee playbook, read even
+    when memory is switched off (the adult-partner boundary needs it)."""
+    if not ev.get("sender_id"):
+        return ""
+    contact = db.find_contact(ev["platform"], ev["sender_id"])
+    if not contact:
+        return ""
+    return " ".join(x for x in (contact.get("relationship") or "",
+                                contact.get("notes") or "",
+                                contact.get("tags") or "") if x)
 
 
 def deliver(ev: dict) -> dict:
@@ -202,10 +217,10 @@ def deliver(ev: dict) -> dict:
     if paused:
         updated = db.update_event(ev["id"], status=db.DRAFT, send_at=None,
                                   reason=f"{ev.get('reason') or ''} Held: {_paused_reason(paused)}".strip())
-    elif mode != "auto" and not (mode == "review" and _always_reply_active(ev)):
+    elif mode != "auto" and not _always_reply_active(ev, mode):
         # The owner switched to review or dry run while it waited. Review
-        # does not hold an Always-reply message (that is the point of the
-        # switch); dry-run and pause above still do.
+        # holds it unless the Always-reply toggle extends the guarantee
+        # there; dry-run and pause above always hold.
         updated = db.update_event(ev["id"], status=db.DRAFT if mode == "review" else db.DRY_RUN, send_at=None,
                                   reason=f"{ev.get('reason') or ''} Held: the mode changed before it was sent.".strip())
     else:
@@ -566,15 +581,21 @@ def _process(ev: dict, attachments=()) -> None:
                              media_status=understanding.media_status) or ev
     context = assistant_context(ev)
     scope = training.scope()
-    always_reply = (ev["channel"] == "dm" and scope == "personal"
-                    and autonomy.always_reply_enabled())
+    # Auto mode itself guarantees a sent, relation/mood-based reply to a
+    # genuine personal DM (the Always-reply toggle only extends that into
+    # Review-first; Dry-run previews it). See autonomy.guarantee_active.
+    always_reply = autonomy.guarantee_active(current_mode(), ev["channel"], scope)
     decision = decide(channel=ev["channel"], text=media.prompt_text(ev["text"], understanding),
                       platform=ev["platform"], context=context, scope=scope,
                       image=understanding.image,
                       media_understood=bool(understanding.media_text),
-                      always_reply=always_reply)
+                      always_reply=always_reply,
+                      relationship=_stored_relationship(ev))
     mode = current_mode()
-    send, note = autonomy.may_send(decision, mode, ev, always_reply=always_reply)
+    # Recompute at send time: switching Auto -> Review-first (toggle off)
+    # or Dry-run while deciding still holds the reply.
+    send_guarantee = autonomy.send_guarantee_active(mode, ev["channel"], scope)
+    send, note = autonomy.may_send(decision, mode, ev, always_reply=send_guarantee)
     # Recheck the pause immediately before acting: the owner may have paused
     # this person while the LLM was deciding. The proposal is kept as a draft.
     paused = _paused_contact(ev) if decision.action in ("reply", "hide") else None
@@ -592,7 +613,7 @@ def _process(ev: dict, attachments=()) -> None:
                 decision = decision.model_copy(update={"reply": critic_result.reply})
             elif critic_result.verdict == "escalate":
                 send, note = autonomy.may_send(decision, mode, ev, critic_verdict="escalate",
-                                               always_reply=always_reply)
+                                               always_reply=send_guarantee)
                 note = None  # the critic note below says why, with flag codes
             paused = _paused_contact(ev)  # the critic may have taken a while
 

@@ -212,7 +212,7 @@ function Topbar({ onMenu, onSearch }: { onMenu: () => void; onSearch: () => void
         <button onClick={onSearch}
           className="hidden h-9 w-56 items-center gap-2 rounded-lg xl:w-64 border border-line bg-panel px-2.5 text-sm text-ink-3 shadow-xs transition-colors hover:border-line-strong hover:text-ink-2 sm:flex">
           <Search className="size-4" />
-          <span className="flex-1 text-left">Search or jump to…</span>
+          <span className="min-w-0 flex-1 truncate text-left">Search or jump to…</span>
           <Kbd>{modKey}</Kbd><Kbd>K</Kbd>
         </button>
         <button onClick={onSearch} aria-label="Search" className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-hover sm:hidden">

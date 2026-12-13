@@ -1,7 +1,7 @@
 # Facebook Page Automation Agent
 
 Answers Messenger messages and Page comments with Claude, hides spam comments,
-and flags anything sensitive for a human.
+and answers personal DMs by relationship and mood in Auto mode, and flags sensitive moments for the owner afterwards.
 
 ```
 Facebook webhook ─▶ /webhook (signature check, 200 at once)
@@ -84,22 +84,35 @@ A business Page instead? Keep scope "conversation"/"business" and copy
 
 ## Advanced features
 
-- **Always reply** (optional, off by default; Settings > Assistant > Always
-  reply, or `ALWAYS_REPLY_ENABLED=true`): personal DMs only. Every genuine
-  message gets a sent reply — any mood (funny, romantic, sad, angry, bored),
-  unclear context is bridged to a nearby topic instead of stalling — with no
-  ignore/escalate/review wait: trust rules, low confidence, the hourly limit,
-  Review-first mode and a self-check hold no longer block (the self-check may
-  still revise once; the best version sends). Still respected, because you
-  set them: per-person pause, sleep-hours queue, and Dry run. Spam/scam is
-  still not answered, and comments/business scopes are unchanged. Hard
-  boundaries stay: sexual/flirty matching only with a person stored as your
-  partner **and** marked adult (18+) in People notes/tags (otherwise a warm
-  non-sexual bridge; never minors, never non-consensual), money/plans/
-  commitments get a non-committal reply + follow-up flag for you (never a
-  promise), crisis gets a caring reply encouraging real help, illegal
-  requests are deflected, and it never claims to be human. Try it in the
-  Playground (which honours the switch) before turning it on live.
+- **Auto-reply guarantee** (personal DMs): in **Auto** mode every genuine
+  message gets a sent reply, based on the stored relationship and the mood
+  of the message, which changes dynamically — partner questions about sex,
+  marriage, feelings or the future get a warm, intimate answer (playful or
+  serious matching their mood; marriage/future affectionate and
+  non-committal, flagged for you afterwards, never a promise), a close
+  friend's very personal question gets banter/honest teasing or supportive
+  listening by mood, family/elder sensitive questions get a respectful
+  warm answer, and an unknown person's sensitive question gets a polite
+  light bridge. No ignore, no escalate, no deflection ("needs you" / "ei
+  bepare kotha bolte parbo na"): trust rules (including topics learned from
+  your edits), low confidence, the hourly limit and a self-check hold no
+  longer block a personal DM in Auto mode (the self-check may still revise
+  once; the best version sends), and a provider refusal/error retries once
+  then sends a deterministic relation/mood-aware reply. The old **Always
+  reply** switch (Settings > Assistant, or `ALWAYS_REPLY_ENABLED=true`) is
+  now redundant in Auto mode; it only extends the same guarantee into
+  **Review-first** mode (send without waiting for approval there too).
+  Still respected, because you set them: per-person pause and Dry run
+  (which previews the guaranteed reply but never sends). Spam/scam is
+  still not answered, and comments/business scopes keep professional
+  escalation. Hard boundaries stay: sexual/flirty matching only with a
+  person stored as your partner **and** marked adult (18+) in People
+  notes/tags, matching their level (otherwise a warm non-sexual answer;
+  never minors, never non-consensual), money/plans/commitments get a
+  non-committal reply + follow-up flag for you (never a promise), crisis
+  gets a caring reply encouraging real help, illegal requests are
+  deflected, and it never claims to be human. Try it in the Playground,
+  which previews the Auto guarantee.
 - **Per-person pause**: People page > Pause 8h/24h — that person's messages become
   your drafts until you resume (stored as `contacts.paused_until`).
 - **Reply timing** (Settings > Reply timing): a human-like read/think/type
@@ -109,6 +122,9 @@ A business Page instead? Keep scope "conversation"/"business" and copy
   auto-reply back (they only defer proactive follow-up drafts).
 - **Learns from your edits**: topics you keep rewriting automatically switch to
   "always ask you" (`autonomy.learn_from_edits`, runs after each of your replies).
+  A learned topic still cannot hold a personal DM in Auto mode (see the
+  Auto-reply guarantee); it applies in Review-first with Always reply off,
+  and to comments/business.
 - **Follow-up tracker**: `GET /api/followups` + an Overview card — holding replies
   where you still owe someone an answer.
 - **Proactive suggestions**: `GET /api/proactive` scans remembered facts (birthdays,

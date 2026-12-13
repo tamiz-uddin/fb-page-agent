@@ -1,8 +1,9 @@
-"""Always-reply mode (owner opt-in, personal DMs): answer every genuine
-message, match any mood, bridge unclear context — never ignore or wait
-for approval. Default OFF; flag-off parity pinned first. Hard boundaries
-(sexual only with a stored adult partner, no commitments, crisis/illegal/
-identity handling) hold even when on. Fake LLMs only; no network.
+"""Always-reply toggle + Auto guarantee (personal DMs): answer every
+genuine message, match any mood, bridge unclear context — never ignore or
+wait for approval. Auto mode guarantees this with the toggle off (see
+test_auto_guarantee.py); the toggle extends it into Review-first. Hard
+boundaries (sexual only with a stored adult partner, no commitments,
+crisis/illegal/identity handling) always hold. Fake LLMs only; no network.
 """
 import json
 import time
@@ -113,7 +114,7 @@ def test_escalate_retried_once_then_reply_sends(monkeypatch):
                      always_reply=True)
     assert d.action == "reply" and "bolo" in d.reply
     assert len(seen["contents"]) == 2
-    assert "Always reply mode is ON" in seen["contents"][1]
+    assert "Auto-reply guarantee is ON" in seen["contents"][1]
 
 
 def test_ignore_falls_back_to_bridge(monkeypatch):

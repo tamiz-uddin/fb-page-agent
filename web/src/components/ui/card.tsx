@@ -13,11 +13,11 @@ export function CardHeader({ title, subtitle, icon, right, className }: {
       <div className="flex min-w-0 items-start gap-2.5">
         {icon && <span className="mt-0.5 text-ink-3 [&_svg]:size-4">{icon}</span>}
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold tracking-tight text-ink">{title}</h2>
-          {subtitle && <p className="mt-0.5 text-xs text-ink-3">{subtitle}</p>}
+          <h2 className="break-words text-sm font-semibold tracking-tight text-ink">{title}</h2>
+          {subtitle && <p className="mt-0.5 break-words text-xs text-ink-3">{subtitle}</p>}
         </div>
       </div>
-      {right}
+      {right ? <div className="min-w-0 max-w-full">{right}</div> : null}
     </div>
   );
 }
