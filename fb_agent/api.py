@@ -1301,6 +1301,17 @@ REQUIRED_SCOPES = {
 }
 
 
+def _webhook_diag() -> dict:
+    try:
+        diag = json.loads(db.get_setting("webhook_diag", "{}") or "{}")
+    except ValueError:
+        diag = {}
+    if not isinstance(diag, dict) or not diag.get("at"):
+        return {"last_at": None, "last_items": None, "last_kinds": []}
+    return {"last_at": diag["at"], "last_items": diag.get("items"),
+            "last_kinds": diag.get("kinds") or []}
+
+
 def _check_health() -> dict:
     out: dict = {"checked_at": time.time()}
     try:
@@ -1320,8 +1331,12 @@ def _check_health() -> dict:
     try:
         callback, app_fields = fb_client.app_subscription_fields()
         page_fields = fb_client.subscribed_fields()
+        required = {"messages", "messaging_postbacks", "messaging_referrals",
+                    "messaging_optins", "standby", "feed"}
         out["webhook"] = {
-            "ok": {"messages", "feed"} <= set(app_fields) and {"messages", "feed"} <= set(page_fields),
+            "ok": required <= set(app_fields) and required <= set(page_fields),
+            "missing_fields": sorted(required - set(app_fields) | required - set(page_fields)),
+            **_webhook_diag(),
             "callback_url": callback,
             "app_fields": app_fields,
             "page_fields": page_fields,

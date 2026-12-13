@@ -204,6 +204,10 @@ function HealthRows({ h }: { h: Health }) {
           <>
             <span className="break-all font-mono text-[11px]">{h.webhook.callback_url || "No callback URL"}</span>
             <span className="block">App fields: {h.webhook.app_fields?.join(", ") || "none"} · Page fields: {h.webhook.page_fields?.join(", ") || "none"}</span>
+            {h.webhook.missing_fields?.length ? <span className="block text-critical">Missing fields (new users' first contact needs them): {h.webhook.missing_fields.join(", ")}. Run setup_page.py or add them in the Meta app.</span> : null}
+            <span className="block">{h.webhook.last_at
+              ? <>Last webhook from Meta: {fullTime(h.webhook.last_at)} · {h.webhook.last_items ?? 0} message(s) detected{h.webhook.last_kinds?.length ? <> · contained: {h.webhook.last_kinds.join(", ")}</> : null}</>
+              : "No webhook received yet. If people message the Page and nothing arrives here, the Meta app is probably still in Development mode (only app-role accounts are delivered) or another app is the primary receiver."}</span>
             <span className="block text-ink-3">This checks the registration with Meta, not whether the address is reachable right now.</span>
           </>
         )} />

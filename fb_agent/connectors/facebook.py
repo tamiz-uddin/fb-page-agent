@@ -48,10 +48,14 @@ class FacebookConnector:
         items: list[Incoming] = []
         for entry in as_list(payload.get("entry")):
             entry = as_dict(entry)
-            for event in as_list(entry.get("messaging")):
-                item = self._message(as_dict(event))
-                if item:
-                    items.append(item)
+            # "standby" is where events land when another app (Page Inbox /
+            # Business Suite) is the primary receiver under handover: a new
+            # user's first message must still be detected, not vanish.
+            for key in ("messaging", "standby"):
+                for event in as_list(entry.get(key)):
+                    item = self._message(as_dict(event))
+                    if item:
+                        items.append(item)
             for change in as_list(entry.get("changes")):
                 change = as_dict(change)
                 if change.get("field") == "feed":
@@ -62,12 +66,36 @@ class FacebookConnector:
 
     @staticmethod
     def _message(event: dict) -> Incoming | None:
+        sender_id = as_id(as_dict(event.get("sender")).get("id"))
+        if not sender_id:
+            return None
+        # First contact is often not a typed message: the Get Started
+        # button / ice breakers / persistent menu arrive as postbacks,
+        # m.me links and ads as referrals, checkbox plugins as opt-ins.
+        # Treat them as the greeting they are, so a new user is detected
+        # and answered instead of silently dropped.
+        for kind in ("postback", "referral", "optin"):
+            part = as_dict(event.get(kind))
+            if part:
+                title = as_text(part.get("title"))
+                payload = as_text(part.get("payload")) or as_text(part.get("ref")) or kind
+                if kind == "postback" and payload.upper() in ("GET_STARTED", "GET_STARTED_PAYLOAD"):
+                    text = "[get started]"
+                elif kind == "postback" and title:
+                    text = f"[button: {title}]"
+                else:
+                    text = f"[{kind}]"
+                stamp = event.get("timestamp") if isinstance(event.get("timestamp"), (int, str)) else ""
+                recipient = as_id(as_dict(event.get("recipient")).get("id"))
+                thread_id = recipient if recipient and recipient != settings.page_id else None
+                return Incoming(platform="facebook", channel="dm",
+                                external_id=f"{kind}:{sender_id}:{stamp}:{payload}",
+                                sender_id=sender_id, text=text, thread_id=thread_id)
         message = as_dict(event.get("message"))
         if not message or message.get("is_echo"):
             return None  # delivery/read receipts, or our own outgoing messages
-        sender_id = as_id(as_dict(event.get("sender")).get("id"))
         mid = as_id(message.get("mid"))
-        if not sender_id or not mid:
+        if not mid:
             return None
         text = as_text(message.get("text"))
         if not text:

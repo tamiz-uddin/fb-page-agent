@@ -12,7 +12,11 @@ REQUIRED_SCOPES = {
     "pages_messaging", "pages_manage_metadata", "pages_read_engagement",
     "pages_read_user_content", "pages_manage_engagement",
 }
-FIELDS = ["messages", "feed"]
+# messages alone misses first contact: Get Started/ice breakers are
+# postbacks, m.me links are referrals, and standby is where events go
+# when another app is the primary receiver.
+FIELDS = ["messages", "messaging_postbacks", "messaging_referrals",
+          "messaging_optins", "standby", "feed"]
 
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # request URLs can carry tokens
