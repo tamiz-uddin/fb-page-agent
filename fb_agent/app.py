@@ -344,6 +344,31 @@ def verify(
 MAX_WEBHOOK_BYTES = 1_000_000  # Meta event payloads are a few KB; anything huge is not Meta
 
 
+def _record_webhook(payload, items: int) -> None:
+    """Last-webhook diagnostics for Connection health: when Meta last
+    called us, how much parsed, and what a zero-item payload contained
+    (object + event kinds only, never message content). Without this a
+    dropped first message is indistinguishable from Meta never sending
+    it (e.g. the app still being in Development mode)."""
+    try:
+        kinds = []
+        if isinstance(payload, dict):
+            for entry in payload.get("entry") or []:
+                if isinstance(entry, dict):
+                    for key in ("messaging", "standby", "changes"):
+                        for ev in entry.get(key) or []:
+                            if isinstance(ev, dict):
+                                kinds.extend(k for k in ev if k not in ("sender", "recipient", "timestamp"))
+        diag = {"at": time.time(), "items": items,
+                "object": payload.get("object") if isinstance(payload, dict) else None,
+                "kinds": sorted(set(kinds))[:12]}
+        db.set_setting("webhook_diag", json.dumps(diag))
+        if items == 0:
+            log.warning("Webhook payload parsed to zero items: %s", diag)
+    except Exception:
+        log.exception("Recording webhook diagnostics failed")
+
+
 @app.post("/webhook")
 async def receive(request: Request, background: BackgroundTasks) -> dict:
     # Size cap first, streaming: never read an unbounded body into memory
@@ -364,8 +389,10 @@ async def receive(request: Request, background: BackgroundTasks) -> dict:
     try:
         payload = json.loads(body)
     except (ValueError, UnicodeDecodeError):
+        _record_webhook(None, 0)
         return {"status": "ignored"}  # malformed: ack it, Meta retries would not help
     if not isinstance(payload, dict):
+        _record_webhook(None, 0)
         return {"status": "ignored"}
     items = []
     for c in connectors.all_connectors():
@@ -373,6 +400,7 @@ async def receive(request: Request, background: BackgroundTasks) -> dict:
             items.extend(c.parse(payload))
         except Exception:
             log.exception("Connector %s could not parse a webhook payload; ignoring it", c.platform)
+    _record_webhook(payload, len(items))
     for item in items:
         background.add_task(handle_incoming, item)
     return {"status": "ok" if items else "ignored"}

@@ -25,7 +25,7 @@ class InstagramConnector:
         items: list[Incoming] = []
         for entry in as_list(payload.get("entry")):
             entry = as_dict(entry)
-            for event in as_list(entry.get("messaging")):
+            for event in as_list(entry.get("messaging")) + as_list(entry.get("standby")):
                 item = self._message(as_dict(event))
                 if item:
                     items.append(item)
@@ -39,6 +39,20 @@ class InstagramConnector:
 
     @staticmethod
     def _message(event: dict) -> Incoming | None:
+        # Ice-breaker / Get Started taps arrive as postbacks, not messages.
+        postback = as_dict(event.get("postback"))
+        if postback:
+            sender_id = as_id(as_dict(event.get("sender")).get("id"))
+            if not sender_id:
+                return None
+            title = as_text(postback.get("title"))
+            payload = as_text(postback.get("payload")) or "postback"
+            stamp = event.get("timestamp") if isinstance(event.get("timestamp"), (int, str)) else ""
+            text = "[get started]" if payload.upper().startswith("GET_STARTED") else (
+                f"[button: {title}]" if title else "[postback]")
+            return Incoming(platform="instagram", channel="dm",
+                            external_id=f"postback:{sender_id}:{stamp}:{payload}",
+                            sender_id=sender_id, text=text)
         message = as_dict(event.get("message"))
         if not message:
             return None
