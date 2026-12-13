@@ -71,14 +71,14 @@ export function MediaCard() {
   if (!cfg || !d) return <Card className="p-4"><Skeleton className="h-32 w-full" /></Card>;
 
   return (
-    <Card>
+    <Card className="@container">
       <CardHeader title="Voice & images" icon={<AudioLines />}
         subtitle="Let the agent hear voice notes and see images instead of reacting to placeholders. Off by default; any failure falls back to today's behaviour." />
       <div className="space-y-4 p-4">
         <label className="flex items-start gap-2.5 text-sm text-ink-2">
-          <input type="checkbox" checked={d.voice_enabled} className="mt-0.5 accent-[var(--accent)]"
+          <input type="checkbox" checked={d.voice_enabled} className="mt-0.5 shrink-0 accent-[var(--accent)]"
             onChange={(e) => set({ voice_enabled: e.target.checked })} />
-          <span><strong className="font-medium text-ink">Transcribe voice notes</strong>
+          <span className="min-w-0"><strong className="font-medium text-ink">Transcribe voice notes</strong>
             <span className="block text-xs text-ink-3">
               Needs its own OpenAI-compatible transcription endpoint + key (Claude has no audio API).
               The transcript is stored on the message; the audio never is.
@@ -86,19 +86,19 @@ export function MediaCard() {
         </label>
 
         {d.voice_enabled && (
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-1.5">
+          <div className="grid gap-4 @min-[32rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div className="min-w-0 space-y-1.5">
               <Label htmlFor="media-url">Transcription address</Label>
               <Input id="media-url" value={d.transcribe_base_url} placeholder="https://api.openai.com/v1"
                 spellCheck={false} onChange={(e) => set({ transcribe_base_url: e.target.value })} />
             </div>
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1.5">
               <Label htmlFor="media-model">Transcription model</Label>
               <Input id="media-model" value={d.transcribe_model} placeholder="whisper-1" spellCheck={false}
                 onChange={(e) => set({ transcribe_model: e.target.value })} />
             </div>
-            <div className="space-y-1.5 md:col-span-2">
-              <Label htmlFor="media-key" className="flex items-center justify-between">
+            <div className="min-w-0 space-y-1.5 @min-[32rem]:col-span-2">
+              <Label htmlFor="media-key" className="flex items-center justify-between gap-2">
                 <span>Transcription API key</span>
                 {cfg.has_transcribe_key && (
                   <span className="flex items-center gap-2 font-normal text-ink-3">
@@ -119,9 +119,9 @@ export function MediaCard() {
         )}
 
         <label className="flex items-start gap-2.5 text-sm text-ink-2">
-          <input type="checkbox" checked={d.image_enabled} className="mt-0.5 accent-[var(--accent)]"
+          <input type="checkbox" checked={d.image_enabled} className="mt-0.5 shrink-0 accent-[var(--accent)]"
             onChange={(e) => set({ image_enabled: e.target.checked })} />
-          <span><strong className="font-medium text-ink">Understand images</strong>
+          <span className="min-w-0"><strong className="font-medium text-ink">Understand images</strong>
             <span className="block text-xs text-ink-3">
               <ImageIcon className="mr-1 inline size-3.5 align-[-2px]" />
               Uses your chat model above — it must be vision-capable. Test it before relying on it;
@@ -132,7 +132,7 @@ export function MediaCard() {
         {result && <Alert tone={result.ok ? "info" : "critical"}>{result.text}</Alert>}
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-4">
-          <p className="mr-auto text-[11px] text-ink-3">
+          <p className="mr-auto min-w-0 text-[11px] text-ink-3">
             Voice notes/images are sent to the provider only when enabled.
           </p>
           {d.voice_enabled && (

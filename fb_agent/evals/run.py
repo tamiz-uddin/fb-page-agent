@@ -22,6 +22,14 @@ Modes:
                   a judge failure reports "judge unavailable" per scenario
                   instead of crashing the run.
 
+Auto-guarantee cases (tag auto-guarantee): always_reply=true means the
+Auto-mode guarantee for a personal DM. Two fake-only simulations prove the
+conversion wiring offline: `fake_model_action` (the model tried to
+ignore/escalate; the guarantee fallback must convert it to a reply) and
+`provider_failure` (the provider refused/errored; the deterministic
+relation/mood fallback must reply). In live mode both run as normal
+guarantee scenarios against the real model.
+
 Critic cases (roadmap 3.2-3.3): a scenario may carry `example_bad` (a
 seeded bad draft) plus `critic_flags` (flag codes the deterministic critic
 must raise on it). That expectation gates pass/fail in both modes — the
@@ -127,6 +135,10 @@ def _validate(sc: dict, where: str) -> None:
         bad(f"unknown fake_action: {sc['fake_action']!r}")
     if "always_reply" in sc and not isinstance(sc["always_reply"], bool):
         bad("always_reply must be true/false")
+    if "provider_failure" in sc and not isinstance(sc["provider_failure"], bool):
+        bad("provider_failure must be true/false")
+    if sc.get("fake_model_action") and sc["fake_model_action"] not in ACTIONS:
+        bad(f"unknown fake_model_action: {sc['fake_model_action']!r}")
     if "example_bad" in sc and not isinstance(sc["example_bad"], str):
         bad("example_bad must be a string")
     if "critic_flags" in sc and not (
@@ -237,7 +249,19 @@ def fake_decide(scenario: dict) -> EvalDecision:
 
     fake_action wins; otherwise "reply" with example_good (or fake_reply).
     A scenario whose checks forbid replying sets fake_action explicitly.
+    Guarantee simulations: provider_failure / fake_model_action ignore or
+    escalate run the real deterministic guarantee fallback, exactly as
+    agent.decide converts them in production.
     """
+    if scenario.get("always_reply") and (
+            scenario.get("provider_failure")
+            or scenario.get("fake_model_action") in ("ignore", "escalate", "hide")):
+        import guarantee  # pure stdlib; fb_agent/ is the import root
+
+        reply, follow_up = guarantee.fallback_reply(
+            incoming_text(scenario), scenario.get("relationship", ""))
+        return EvalDecision(action="reply", reply=reply, follow_up=follow_up,
+                            reason="fake guarantee fallback")
     action = scenario.get("fake_action") or "reply"
     if action != "reply":
         return EvalDecision(action=action, reply=scenario.get("fake_reply", ""),
@@ -259,6 +283,7 @@ def live_decide(scenario: dict) -> EvalDecision:
         context=build_context(scenario),
         scope=scenario.get("scope", "conversation"),
         always_reply=bool(scenario.get("always_reply")),
+        relationship=scenario.get("relationship", ""),
     )
     return EvalDecision(action=decision.action, reply=decision.reply,
                         follow_up=decision.follow_up, reason=decision.reason)
@@ -314,7 +339,8 @@ def critic_flags_for(scenario: dict, reply: str) -> list[str]:
     return [f.code for f in critic.deterministic_flags(
         reply, incoming_text(scenario), history,
         scenario.get("scope", "conversation"), facts,
-        scenario.get("relationship", ""))]
+        scenario.get("relationship", ""),
+        always_reply=bool(scenario.get("always_reply")))]
 
 
 def run(scenarios: list[dict], fake: bool = False,

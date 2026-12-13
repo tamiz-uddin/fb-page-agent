@@ -16,12 +16,14 @@ export function Select<T extends string>({ value, onChange, options, label, clas
       <S.Trigger
         aria-label={label}
         className={cn(
-          "inline-flex h-10 max-w-full items-center justify-between gap-2 rounded-lg border border-line bg-panel px-3 text-base text-ink sm:h-9 sm:text-sm shadow-xs outline-none transition-colors hover:border-line-strong focus-visible:border-accent focus-visible:ring-3 focus-visible:ring-ring/40 data-[placeholder]:text-ink-3 disabled:pointer-events-none disabled:opacity-50",
+          // Radix SelectValue drops className, so truncate its span from here:
+          // a long value (model ID) ellipsizes instead of wrapping to two lines.
+          "inline-flex h-10 min-w-0 max-w-full items-center justify-between gap-2 rounded-lg border border-line bg-panel px-3 text-left text-base text-ink sm:h-9 sm:text-sm shadow-xs outline-none transition-colors hover:border-line-strong focus-visible:border-accent focus-visible:ring-3 focus-visible:ring-ring/40 data-[placeholder]:text-ink-3 disabled:pointer-events-none disabled:opacity-50 [&>span:first-child]:min-w-0 [&>span:first-child]:truncate",
           className,
         )}
       >
         <S.Value />
-        <S.Icon><ChevronDown className="size-4 text-ink-3" /></S.Icon>
+        <S.Icon className="shrink-0"><ChevronDown className="size-4 text-ink-3" /></S.Icon>
       </S.Trigger>
       <S.Portal>
         <S.Content

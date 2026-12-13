@@ -51,11 +51,11 @@ export function TelegramCard() {
           connected ? "bg-good/12 text-good" : "bg-panel-2 text-ink-3")}>
           <Send className="size-5" />
         </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium">
+        <div className="min-w-0 flex-1 basis-48">
+          <p className="break-all text-sm font-medium">
             {s?.bot_username ? `@${s.bot_username}` : "Telegram bot"}
           </p>
-          {!s ? <Skeleton className="mt-1 h-4 w-48" /> : (
+          {!s ? <Skeleton className="mt-1 h-4 w-48 max-w-full" /> : (
             <p className="mt-0.5 text-xs text-ink-3">
               {!s.configured ? "Not set up. Add a bot token to the server first."
                 : s.error ? "The bot token was rejected or Telegram is unreachable."
@@ -66,7 +66,7 @@ export function TelegramCard() {
           )}
         </div>
         {s?.configured && !s.error && (connected ? (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => test.mutate()} loading={test.isPending} disabled={disconnect.isPending}>Send test</Button>
             <Button size="sm" variant="danger" icon={<Unplug />} onClick={() => disconnect.mutate()}
               loading={disconnect.isPending} disabled={test.isPending}>Disconnect</Button>

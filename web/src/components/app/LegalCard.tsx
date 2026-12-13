@@ -39,17 +39,17 @@ export function LegalCard() {
   const base = window.location.origin;
 
   return (
-    <Card>
+    <Card className="@container">
       <CardHeader title="Public pages for Meta" icon={<Scale />}
         subtitle="Meta needs a privacy policy and data deletion page before the app can go live. These are served by this tool." />
       <div className="space-y-4 p-4">
         {!q.data.ready && <Alert tone="warning">Add your name and a contact email: the pages show them to the public.</Alert>}
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div className="space-y-1.5"><Label htmlFor="lg-name">Your name or business</Label>
+        <div className="grid gap-4 @min-[32rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-1.5"><Label htmlFor="lg-name">Your name or business</Label>
             <Input id="lg-name" value={f.operator_name} onChange={(e) => setF({ ...f, operator_name: e.target.value })} /></div>
-          <div className="space-y-1.5"><Label htmlFor="lg-email">Contact email</Label>
+          <div className="min-w-0 space-y-1.5"><Label htmlFor="lg-email">Contact email</Label>
             <Input id="lg-email" type="email" value={f.contact_email} onChange={(e) => setF({ ...f, contact_email: e.target.value })} /></div>
-          <div className="space-y-1.5"><Label htmlFor="lg-country">Country</Label>
+          <div className="min-w-0 space-y-1.5"><Label htmlFor="lg-country">Country</Label>
             <Input id="lg-country" value={f.country} onChange={(e) => setF({ ...f, country: e.target.value })} /></div>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
@@ -58,7 +58,7 @@ export function LegalCard() {
               {p.label}<ExternalLink className="size-3" />
             </a>
           ))}
-          <span className="text-ink-3">Deletion callback for Meta: <code className="font-mono">{base}/data-deletion/callback</code></span>
+          <span className="min-w-0 break-all text-ink-3">Deletion callback for Meta: <code className="font-mono">{base}/data-deletion/callback</code></span>
         </div>
         <p className="text-[11px] text-ink-3">The text describes what this tool does. It is a starting point, not legal advice: have it checked for your country.</p>
         <div className="flex justify-end">

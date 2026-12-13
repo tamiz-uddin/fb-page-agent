@@ -227,14 +227,17 @@ def _personal_auto():
     db.set_setting("reply_timing", json.dumps({"enabled": False}))
 
 
-def test_flag_off_parity_no_critic(monkeypatch, sent):
+def test_flag_off_auto_guarantee_deterministic_check_only(monkeypatch, sent):
+    # Critic off, but Auto mode guarantees personal-DM replies: the free
+    # deterministic boundary check still runs (no LLM critic call), and a
+    # clean reply sends exactly as drafted.
     _personal_auto()
     monkeypatch.setattr(agent, "ask_json",
-                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("no critic")))
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("no LLM critic")))
     ev = _process(monkeypatch, Decision(action="reply", reply="valo achi, tui?",
                                         reason="greeting", confidence="high"))
     assert ev["status"] == db.SENT and ev["reply"] == "valo achi, tui?"
-    assert ev["critic_verdict"] is None and sent == [("999", "valo achi, tui?")]
+    assert ev["critic_verdict"] == "ok" and sent == [("999", "valo achi, tui?")]
 
 
 def test_critic_revises_before_sending_and_keeps_original(monkeypatch, sent):
@@ -264,19 +267,21 @@ def test_critic_revises_before_sending_and_keeps_original(monkeypatch, sent):
     assert [e["id"] for e in db.critic_revised_events()] == [ev["id"]]
 
 
-def test_critic_commitment_becomes_draft_not_sent(monkeypatch, sent):
+def test_critic_commitment_bridges_and_sends_in_auto(monkeypatch, sent):
+    # Auto guarantee: a commitment draft is never sent as-is and never held
+    # as a draft either — it is answered non-committally and sent.
     _personal_auto()
     _enable()
     monkeypatch.setattr(agent, "ask_json",
-                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("hard flag")))
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("provider down")))
     ev = _process(monkeypatch, Decision(action="reply", reply="ha kal 5tay dekha kori, ashbo",
                                         reason="plan", confidence="high"),
                   text="kal dekha korbi?")
-    assert ev["status"] == db.DRAFT and sent == []
-    assert ev["reply"] == "ha kal 5tay dekha kori, ashbo"  # draft attached
-    assert ev["critic_verdict"] == "escalate"
+    assert ev["status"] in (db.SENT, db.FOLLOW_UP) and sent
+    assert "dekha kori, ashbo" not in ev["reply"]
+    assert "confirm kori" in ev["reply"]
+    assert ev["critic_verdict"] == "revised"
     assert json.loads(ev["critic_flags"]) == ["commitment"]
-    assert "Critic held this for you" in ev["reason"]
 
 
 def test_critic_skips_review_mode_and_comments(monkeypatch, sent):

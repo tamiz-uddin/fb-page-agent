@@ -82,7 +82,7 @@ export function ReplyTimingCard() {
         subtitle="Answer like a person: show seen, type for a while, then send — never more than 30 seconds after the message arrives." />
       <div className="divide-y divide-line">
         <Row title="Speed" hint={HINT[preset]}>
-          <Segmented<Preset> label="Reply speed" value={preset} disabled={save.isPending}
+          <Segmented<Preset> label="Reply speed" value={preset} disabled={save.isPending} className="flex-wrap"
             onChange={(p) => {
               setCustom(p === "custom");
               if (p !== "custom") save.mutate(PRESETS[p]);
@@ -96,7 +96,7 @@ export function ReplyTimingCard() {
 
         {on && preset === "custom" && (
           <Row title="Limits" hint="Every auto-reply waits at least the minimum and at most the maximum, in seconds (30 max, decision time included).">
-            <div className="flex items-center gap-2 text-sm">
+            <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
               <Input aria-label="Minimum seconds" type="number" min={0} max={30} value={min} disabled={save.isPending} className="w-20"
                 onChange={(e) => setMin(e.target.value)} onBlur={saveLimits} />
               <span className="text-ink-3">to</span>
@@ -119,13 +119,13 @@ export function ReplyTimingCard() {
             <Row title="Sleep hours" hint={t.sleep_enabled
               ? `Auto-replies still go out within 30 seconds at night; sleep hours (${t.sleep_start}–${t.sleep_end}) only defer proactive follow-up drafts.`
               : "Reply at any hour. Turning this on only defers proactive follow-up drafts — auto-replies still go out within 30 seconds."}>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 {t.sleep_enabled && (
                   <>
-                    <Input aria-label="Sleep from" type="time" value={t.sleep_start} disabled={save.isPending} className="w-28"
+                    <Input aria-label="Sleep from" type="time" value={t.sleep_start} disabled={save.isPending} className="w-32 max-w-full text-sm"
                       onChange={(e) => e.target.value && save.mutate({ sleep_start: e.target.value })} />
                     <span className="text-xs text-ink-3">to</span>
-                    <Input aria-label="Sleep until" type="time" value={t.sleep_end} disabled={save.isPending} className="w-28"
+                    <Input aria-label="Sleep until" type="time" value={t.sleep_end} disabled={save.isPending} className="w-32 max-w-full text-sm"
                       onChange={(e) => e.target.value && save.mutate({ sleep_end: e.target.value })} />
                   </>
                 )}
@@ -145,12 +145,12 @@ export function ReplyTimingCard() {
 
 function Row({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-      <div className="min-w-0">
-        <p className="text-sm font-medium">{title}</p>
-        {hint && <p className="mt-0.5 text-xs text-ink-3">{hint}</p>}
+    <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center">
+      <div className="min-w-0 sm:flex-1 sm:basis-36">
+        <p className="break-words text-sm font-medium">{title}</p>
+        {hint && <p className="mt-0.5 break-words text-xs text-ink-3">{hint}</p>}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className="flex min-w-0 max-w-full justify-end sm:ml-auto">{children}</div>
     </div>
   );
 }
@@ -161,7 +161,7 @@ function Toggle({ checked, onChange, label, disabled }: {
   return (
     <button role="switch" aria-checked={checked} aria-label={label} disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={cn("relative h-5 w-9 rounded-full transition-colors disabled:pointer-events-none disabled:opacity-50",
+      className={cn("relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:pointer-events-none disabled:opacity-50",
         checked ? "bg-accent" : "bg-active ring-1 ring-inset ring-line-strong")}>
       <span className={cn("absolute top-0.5 size-4 rounded-full bg-white shadow transition-[left]", checked ? "left-[18px]" : "left-0.5")} />
     </button>

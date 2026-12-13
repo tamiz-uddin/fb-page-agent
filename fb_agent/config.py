@@ -115,10 +115,11 @@ class Settings:
         except ValueError:
             raise RuntimeError("CRITIC_DAILY_CAP must be a whole number") from None
 
-        # Always-reply mode (off by default; dashboard Settings > Assistant
-        # overrides this). Personal DMs only: every genuine message gets a
-        # sent reply instead of ignore/escalate/review. Per-person pause,
-        # sleep-hours queue and dry-run still apply. See agent.py.
+        # Always-reply toggle (off by default; dashboard Settings >
+        # Assistant overrides this). Auto mode already guarantees a sent,
+        # relation/mood-based reply to every genuine personal DM; this
+        # toggle only extends that guarantee into Review-first mode.
+        # Per-person pause and dry-run still apply. See guarantee.py.
         self.always_reply_enabled = os.environ.get("ALWAYS_REPLY_ENABLED", "false").lower() == "true"
 
         # Telegram approvals (optional). Create a bot with @BotFather and put its token here;

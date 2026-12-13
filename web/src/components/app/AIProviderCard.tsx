@@ -86,20 +86,20 @@ export function AIProviderCard() {
   if (!cfg || !d || !provider) return <Card className="p-4"><Skeleton className="h-32 w-full" /></Card>;
 
   return (
-    <Card>
+    <Card className="@container">
       <CardHeader title="AI model" icon={<Cpu />}
-        subtitle={<>Now using <strong className="font-medium text-ink-2">{SHORT[cfg.provider]} · {cfg.model || "no model"}</strong> from {cfg.source === ".env" ? "the .env file" : "this page"}</>}
+        subtitle={<>Now using <strong className="break-all font-medium text-ink-2">{SHORT[cfg.provider]} · {cfg.model || "no model"}</strong> from {cfg.source === ".env" ? "the .env file" : "this page"}</>}
         right={cfg.source === "dashboard" && (
           <Button size="sm" variant="ghost" icon={<RotateCcw />} loading={reset.isPending}
             disabled={save.isPending || forget.isPending} onClick={() => reset.mutate()}>Use .env</Button>
         )} />
       <div className="space-y-4 p-4">
-        <Segmented<AIProviderId> label="Provider" value={d.provider} onChange={pickProvider} className="w-full"
+        <Segmented<AIProviderId> label="Provider" value={d.provider} onChange={pickProvider} className="w-full flex-wrap"
           options={cfg.providers.map((p) => ({ value: p.id, label: SHORT[p.id] }))} />
 
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 @min-[32rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           {d.provider !== "anthropic" && (
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1.5">
               <Label htmlFor="ai-url">{provider.urls.length ? "Region" : "API address"}</Label>
               {provider.urls.length ? (
                 <Select label="Region" value={d.base_url || provider.default_url} onChange={(v) => set({ base_url: v })} className="w-full"
@@ -111,8 +111,8 @@ export function AIProviderCard() {
             </div>
           )}
 
-          <div className={cn("space-y-1.5", d.provider === "anthropic" && "md:col-span-2")}>
-            <Label htmlFor="ai-key" className="flex items-center justify-between">
+          <div className={cn("min-w-0 space-y-1.5", d.provider === "anthropic" && "@min-[32rem]:col-span-2")}>
+            <Label htmlFor="ai-key" className="flex items-center justify-between gap-2">
               <span>API key</span>
               {keySaved && (
                 <span className="flex items-center gap-2 font-normal text-ink-3">
@@ -136,7 +136,7 @@ export function AIProviderCard() {
           <Label htmlFor="ai-model">Model</Label>
           <div className="flex gap-2">
             {modelOptions.length ? (
-              <Select label="Model" value={d.model} onChange={(v) => set({ model: v })} className="flex-1"
+              <Select label="Model" value={d.model} onChange={(v) => set({ model: v })} className="min-w-0 flex-1"
                 options={modelOptions.map((m) => ({ value: m, label: m }))} />
             ) : (
               <Input id="ai-model" value={d.model} spellCheck={false} placeholder="Load the list, or type a model ID"
@@ -157,7 +157,7 @@ export function AIProviderCard() {
         {result && <Alert tone={result.ok ? "info" : "critical"}>{result.text}</Alert>}
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-4">
-          <p className="mr-auto text-[11px] text-ink-3">Every message the agent handles is sent to this provider.</p>
+          <p className="mr-auto min-w-0 text-[11px] text-ink-3">Every message the agent handles is sent to this provider.</p>
           <Button icon={<PlugZap />} loading={test.isPending} disabled={!d.model || load.isPending || save.isPending} onClick={() => test.mutate()}>Test</Button>
           <Button variant="primary" icon={<Save />} loading={save.isPending}
             disabled={!dirty || !d.model || load.isPending || test.isPending || reset.isPending || forget.isPending}

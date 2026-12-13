@@ -18,7 +18,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
       value={value}
       onValueChange={(v) => v && onChange(v as T)}
       aria-label={label}
-      className={cn("no-scrollbar inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-line bg-panel-2 p-0.5 text-sm", className)}
+      className={cn("no-scrollbar inline-flex min-w-0 max-w-full gap-0.5 overflow-x-auto rounded-lg border border-line bg-panel-2 p-0.5 text-sm", className)}
     >
       {options.map((o) => (
         <ToggleGroup.Item

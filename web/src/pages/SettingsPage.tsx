@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 
 const MODES: { value: Mode; title: string; body: string; icon: typeof Zap; tone: string }[] = [
   { value: "auto", title: "Auto-reply", icon: Zap, tone: "text-good bg-good/12",
-    body: "Replies and hides spam on its own. Anything it is unsure about comes to you." },
+    body: "Personal DMs are always answered, based on relationship and mood — sensitive ones are flagged for you after sending. Spam is hidden." },
   { value: "review", title: "Review first", icon: Eye, tone: "text-violet bg-violet/12",
     body: "Writes drafts. Nothing is sent until you approve it." },
   { value: "dry_run", title: "Dry run", icon: FlaskConical, tone: "text-ink-2 bg-active",
@@ -62,7 +62,7 @@ export function SettingsPage() {
       <PageHeader title="Settings" subtitle="How the agent behaves, which AI it uses, and its connections." />
       <div className="page-body flex flex-col gap-4 lg:flex-row">
         <nav aria-label="Settings sections"
-          className="no-scrollbar -mx-1 flex shrink-0 gap-1 overflow-x-auto px-1 pb-1 lg:sticky lg:top-4 lg:mx-0 lg:w-44 lg:flex-col lg:self-start lg:px-0 lg:pb-0">
+          className="flex shrink-0 flex-wrap gap-1 lg:sticky lg:top-4 lg:w-44 lg:flex-col lg:flex-nowrap lg:self-start">
           {TABS.map((t) => (
             <button key={t.id} onClick={() => choose(t.id)} aria-current={tab === t.id ? "page" : undefined}
               className={cn("flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm transition-colors lg:min-h-9 lg:py-1.5",
@@ -100,7 +100,7 @@ function GeneralTab() {
       )}
       <div className="divide-y divide-line">
         <SettingRow title="Agent mode" hint={current?.body ?? "Takes effect on the next message."}>
-          <div role="radiogroup" aria-label="Agent mode" className="no-scrollbar inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-line bg-panel-2 p-0.5">
+          <div role="radiogroup" aria-label="Agent mode" className="inline-flex max-w-full flex-wrap gap-0.5 rounded-lg border border-line bg-panel-2 p-0.5">
             {MODES.map((m) => {
               const active = mode === m.value;
               return (
@@ -115,7 +115,7 @@ function GeneralTab() {
           </div>
         </SettingRow>
         <SettingRow title="Theme" hint="Saved in this browser.">
-          <Segmented<ThemePref> label="Theme" value={pref} onChange={setPref}
+          <Segmented<ThemePref> label="Theme" value={pref} onChange={setPref} className="flex-wrap"
             options={[
               { value: "dark", label: <><Moon className="size-4" />Dark</> },
               { value: "light", label: <><Sun className="size-4" />Light</> },
@@ -123,7 +123,7 @@ function GeneralTab() {
             ]} />
         </SettingRow>
         <SettingRow title="Page ID" hint="The Facebook Page this agent answers for.">
-          <span className="font-mono text-sm text-ink-2">{settings.data?.page_id ?? "…"}</span>
+          <span className="break-all font-mono text-sm text-ink-2">{settings.data?.page_id ?? "…"}</span>
         </SettingRow>
         <SettingRow title="Message history" hint="Older messages are deleted automatically.">
           <span className="text-sm text-ink-2">{settings.data ? `${settings.data.retention_days} days` : "…"}</span>
@@ -135,12 +135,12 @@ function GeneralTab() {
 
 function SettingRow({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-      <div className="min-w-0">
-        <p className="text-sm font-medium">{title}</p>
-        {hint && <p className="mt-0.5 text-xs text-ink-3">{hint}</p>}
+    <div className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
+      <div className="min-w-0 sm:flex-1 sm:basis-36">
+        <p className="break-words text-sm font-medium">{title}</p>
+        {hint && <p className="mt-0.5 break-words text-xs text-ink-3">{hint}</p>}
       </div>
-      <div className="min-w-0 shrink-0">{children}</div>
+      <div className="min-w-0 max-w-full sm:ml-auto">{children}</div>
     </div>
   );
 }
@@ -195,7 +195,7 @@ function HealthRows({ h }: { h: Health }) {
             {t.type === "PAGE" ? "Page token" : t.type === "USER" ? "User token (the Page token is derived from it)" : t.type}
             {" · "}{t.expires_at ? `expires ${shortDate(t.expires_at)}` : "does not expire"}
             {t.data_access_expires_at && <> · data access until {shortDate(t.data_access_expires_at)}</>}
-            {t.missing_scopes?.length ? <span className="block text-critical">Missing permissions: {t.missing_scopes.join(", ")}</span> : null}
+            {t.missing_scopes?.length ? <span className="block break-all text-critical">Missing permissions: {t.missing_scopes.join(", ")}</span> : null}
             {tokenWarn && <span className="block text-warning">Renew access soon: generate a new token in Graph API Explorer and update .env.</span>}
           </>
         )} />
@@ -221,9 +221,9 @@ function Row({ ok, warn, label, detail }: { ok: boolean; warn?: boolean; label: 
         ? <XCircle className="mt-0.5 size-4 shrink-0 text-critical" aria-hidden />
         : <CheckCircle2 className={cn("mt-0.5 size-4 shrink-0", state === "warn" ? "text-warning" : "text-good")} aria-hidden />}
       <div className="min-w-0 flex-1">
-        <dt className="flex items-center gap-2 text-sm font-medium">
-          {label}
-          <span className={cn("rounded-full px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide",
+        <dt className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
+          <span className="min-w-0 break-words">{label}</span>
+          <span className={cn("shrink-0 whitespace-nowrap rounded-full px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide",
             state === "bad" ? "bg-critical/12 text-critical" : state === "warn" ? "bg-warning/12 text-warning" : "bg-good/12 text-good")}>
             {state === "bad" ? "Needs attention" : state === "warn" ? "Expiring" : "OK"}
           </span>
