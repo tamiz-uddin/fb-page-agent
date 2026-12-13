@@ -121,12 +121,17 @@ def context_for(platform: str, sender_id: str | None, channel: str, incoming_tex
         body = "\n".join(line for line in lines if line)
         return f"\n\n<about_this_person>\n{body}\n</about_this_person>"
 
-    selected, relevant_hits = select_facts(contact["id"], incoming_text)
+    # Query with the last two things they said too: "eta kobe?" alone
+    # matches nothing; with its referent it matches the right fact.
+    recent_them = [e["text"] for e in db.thread_events(platform, sender_id, 8)
+                   if e.get("channel") == "dm" and e.get("text")][-2:]
+    query = " ".join([*recent_them, incoming_text or ""]).strip()
+    selected, relevant_hits = select_facts(contact["id"], query)
     lines.insert(0, f"Today: {timing.today_local().isoformat()}")
     if selected:
         lines.append(
-            "Facts (dated; a fact about a past date may be over — do not treat it as "
-            "upcoming. 'unconfirmed' facts: never state as certain, ask or hedge):\n"
+            "Facts (background only — mention one only if the last message refers to it; "
+            "dated; a past date may be over. 'unconfirmed': never state as certain):\n"
             + "\n".join(_fact_line(f) for f in selected))
     body = "\n".join(line for line in lines if line)
     out = f"\n\n<about_this_person>\n{body}\n</about_this_person>"
@@ -180,18 +185,20 @@ def select_facts(contact_id: int, incoming_text: str = "",
                 chosen.append(f)
                 cap -= 1
 
-    take([f for f in active if f.get("kind") in ("nickname", "joke")], 4)
+    take([f for f in active if f.get("kind") == "nickname"], 2)
     soon = now + DUE_SOON_DAYS * 86400
     take(sorted((f for f in active if f.get("kind") in db.LOOP_KINDS
-                 and f.get("due_at") and f["due_at"] <= soon),
-                key=lambda f: f["due_at"]), 4)
+                 and f.get("due_at") and now - 2 * 86400 <= f["due_at"] <= soon),
+                key=lambda f: f["due_at"]), 2)
     hits = 0
     if (incoming_text or "").strip():
         rest = [f for f in active if f["id"] not in seen]
-        scored = voice.similar_scored(incoming_text, rest, k=8, min_score=0.12)
+        scored = voice.similar_scored(incoming_text, rest, k=5, min_score=0.15)
         hits = len(scored)
-        take([f for _score, f in scored], 8)
-    take(active, MAX_FACTS_IN_PROMPT)  # most recent first (list_facts order)
+        take([f for _score, f in scored], 5)
+    # No most-recent filler: twelve always-injected facts (most irrelevant
+    # to this message) hijacked replies toward old topics. Background that
+    # does not match the message stays out of the prompt.
 
     # Token cap: drop from the tail (least important) until it fits.
     while len(chosen) > 1 and sum(len(_fact_line(f)) for f in chosen) > MAX_FACT_CHARS_IN_PROMPT:
@@ -247,8 +254,8 @@ def _recall_for_context(contact: dict, incoming_text: str, relevant_hits: int) -
     matches, so ordinary chats pay no extra tokens."""
     if references_past(incoming_text):
         return recall(contact, incoming_text, min_score=0.15)
-    if relevant_hits == 0 and len((incoming_text or "").strip()) >= 12:
-        return recall(contact, incoming_text, min_score=0.28)
+    # No low-coverage trigger: verbatim old exchanges injected on ordinary
+    # messages were mistaken for the current thread.
     return []
 
 

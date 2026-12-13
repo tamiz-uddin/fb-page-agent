@@ -53,8 +53,13 @@ def context() -> str:
 
 
 def _clip(text: str | None, n: int = 500) -> str:
+    # Head+tail: the actual question in a long message/transcript is usually
+    # at the end; head-only clipping cut exactly the part to answer.
     text = (text or "").strip()
-    return text if len(text) <= n else text[:n] + "…"
+    if len(text) <= n:
+        return text
+    head = n * 2 // 3
+    return text[:head] + " … " + text[-(n - head):]
 
 
 AVOID_LINES = 4  # recent sent lines listed so the model does not repeat itself
@@ -73,10 +78,23 @@ def format_history(turns: list[tuple[str, str]], mode: str | None = None) -> str
         return ""
     personal = (mode or scope()) == "personal"
     label = {"them": "Them" if personal else "Customer", "me": "Me" if personal else "Page"}
-    recent = [(role, text) for role, text in turns[-HISTORY_TURNS * 2:] if text and text.strip()]
-    lines = [f"{label[role]}: {_clip(text)}" for role, text in recent]
+    # turns may carry a timestamp as third element; gap markers stop
+    # yesterday's topic reading as the current thread.
+    norm = [(t[0], t[1], t[2] if len(t) > 2 else None) for t in turns]
+    recent = [(role, text, ts) for role, text, ts in norm[-HISTORY_TURNS * 2:]
+              if text and text.strip()]
+    lines = []
+    prev_ts = None
+    for role, text, ts in recent:
+        if ts and prev_ts and ts - prev_ts > 6 * 3600:
+            days = int((ts - prev_ts) // 86400)
+            lines.append(f"— {days} day{'s' if days != 1 else ''} later —" if days
+                         else "— later that day —")
+        lines.append(f"{label[role]}: {_clip(text)}")
+        if ts:
+            prev_ts = ts
     out = "\n\n<conversation_so_far>\n" + "\n".join(lines) + "\n</conversation_so_far>"
-    sent = [_clip(text, 160) for role, text in recent if role == "me"][-AVOID_LINES:]
+    sent = [_clip(text, 160) for role, text, _ts in recent if role == "me"][-AVOID_LINES:]
     if sent:
         out += ("\n\n<avoid_repeating>\nYour most recent sent lines in this chat — do not ask the same "
                 "question again or reuse this phrasing; react to what they said, add something, or "
@@ -91,14 +109,15 @@ def history_for(ev: dict) -> str:
         return ""
     since = time.time() - 30 * 86400
     turns: list[tuple[str, str]] = []
-    for e in db.thread_events(ev["platform"], ev["sender_id"], HISTORY_TURNS + 1):
-        if e["id"] >= ev["id"] or e["channel"] != "dm" or e["created_at"] < since:
+    for e in db.thread_events_before(ev["platform"], ev["sender_id"], ev["id"],
+                                     channel="dm", limit=HISTORY_TURNS + 4):
+        if e["created_at"] < since:
             continue
         if e.get("text"):
             said = e["text"]
             if e.get("media_text"):  # transcript/description, so follow-ups know the content
                 said = e["media_text"] if said.strip() in ("[voice message]", "[image]") else f"{said}\n{e['media_text']}"
-            turns.append(("them", said))
+            turns.append(("them", said, e["created_at"]))
         # Only replies that actually went out. RESOLVED is deliberately not
         # here: resolving keeps the agent's unsent suggestion in `reply`, and
         # showing it as a "Me:" turn would tell the agent it said things that
@@ -106,5 +125,5 @@ def history_for(ev: dict) -> str:
         # up appears as the separate SENT follow-up event.)
         if (e.get("reply") and e["status"] in (db.SENT, db.FOLLOW_UP)
                 and e.get("handled_by") and e.get("action") in (None, "reply")):
-            turns.append(("me", e["reply"]))
+            turns.append(("me", e["reply"], e.get("updated_at") or e["created_at"]))
     return format_history(turns)
