@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -214,7 +215,13 @@ def deliver(ev: dict) -> dict:
         return db.get_event(ev["id"]) or ev  # already delivered/handled
     mode = current_mode()
     paused = _paused_contact(ev)
-    if paused:
+    if (ev["channel"] == "dm" and timing.settings()["combine"]
+            and db.has_newer_dm(ev["platform"], ev.get("sender_id"), ev["id"])):
+        # They wrote again while this reply waited: sending it now would
+        # answer only the older message. The newer decision answers both.
+        updated = db.update_event(ev["id"], status=db.MERGED, send_at=None,
+                                  reason=f"{ev.get('reason') or ''} Superseded by their newer message.".strip())
+    elif paused:
         updated = db.update_event(ev["id"], status=db.DRAFT, send_at=None,
                                   reason=f"{ev.get('reason') or ''} Held: {_paused_reason(paused)}".strip())
     elif mode != "auto" and not _always_reply_active(ev, mode):
@@ -399,7 +406,32 @@ async def receive(request: Request, background: BackgroundTasks) -> dict:
     return {"status": "ok" if items else "ignored"}
 
 
+# One decision at a time per person: without this, a message arriving
+# while the previous one is still being decided (the normal case — the
+# LLM takes seconds) got a parallel decision, and the first reply
+# answered only the older message, ignoring the newest. Striped locks
+# bound the memory; a stripe collision only serialises briefly.
+_SENDER_STRIPES = [threading.Lock() for _ in range(64)]
+
+
+def _sender_lock(platform: str, sender_id: str | None) -> threading.Lock:
+    return _SENDER_STRIPES[hash((platform, sender_id or "")) % len(_SENDER_STRIPES)]
+
+
 def handle_incoming(item: Incoming) -> None:
+    if getattr(item, "outgoing", False):
+        # Owner typed this in Messenger/Page Inbox: record it so history
+        # shows the "Me:" turn. The agent's own sends echo too — an
+        # identical reply we just sent is that echo, not a manual reply.
+        if item.sender_id and not db.recent_sent_reply(
+                item.platform, item.sender_id, item.text, time.time() - 600):
+            out = db.insert_event(
+                platform=item.platform, channel=item.channel, external_id=item.external_id,
+                sender_id=item.sender_id, thread_id=item.thread_id, text=None,
+                action="reply", reply=item.text, status=db.SENT, handled_by="owner")
+            if out:
+                bus.publish("event", out)
+        return
     ev = db.insert_event(
         platform=item.platform,
         channel=item.channel,
@@ -423,7 +455,8 @@ def handle_incoming(item: Incoming) -> None:
                         ev = db.get_event(ev["id"]) or ev
                 except Exception as exc:
                     log.info("Profile lookup skipped: %s", type(exc).__name__)
-            _process(ev, item.attachments)
+            with _sender_lock(item.platform, item.sender_id):
+                _process(ev, item.attachments)
         except Exception:
             # Never leave an event 'thinking' forever: Meta retries are deduped
             # by external_id, so a stuck event would never be seen again.
@@ -575,10 +608,6 @@ def graph_error_text(exc: Exception) -> str:
 
 def _process(ev: dict, attachments=()) -> None:
     bus.publish("event", ev)
-    if ev["channel"] == "dm" and ev.get("sender_id") and timing.settings()["combine"]:
-        for merged in db.merge_waiting(ev["platform"], ev["sender_id"], ev["id"]):
-            _signals.pop(merged["id"], None)
-            bus.publish("event", merged)
     # Pause applies to comments as well as DMs: a paused person's comment must
     # not be auto-replied to or hidden either.
     if paused := _paused_contact(ev):
@@ -597,6 +626,16 @@ def _process(ev: dict, attachments=()) -> None:
             bus.publish("event", updated)
             telegram_bot.notify(updated)
         return
+    # Combine quick messages: earlier unsent replies (waiting or still
+    # deciding) are dropped and answered together with this one, whose
+    # history contains them as unanswered "Them:" lines. After the
+    # pause/delete checks, and never for a sticker-only newest message,
+    # so a held/ignored newest cannot silently eat the older reply.
+    if (ev["channel"] == "dm" and ev.get("sender_id") and timing.settings()["combine"]
+            and (ev.get("text") or "").strip() != "[sticker]"):
+        for merged in db.merge_waiting(ev["platform"], ev["sender_id"], ev["id"]):
+            _signals.pop(merged["id"], None)
+            bus.publish("event", merged)
     started = time.monotonic()
     # Hear/see the attachment before deciding (off by default; any failure
     # keeps the placeholder). Paused people were handled above, so their

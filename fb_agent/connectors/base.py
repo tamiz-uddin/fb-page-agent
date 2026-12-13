@@ -31,6 +31,8 @@ class Incoming:
     post_id: str | None = None
     thread_id: str | None = None  # group thread id, when the DM is in a group
     attachments: tuple[Attachment, ...] = ()
+    outgoing: bool = False    # echo of a message the owner sent themselves
+                              # (Messenger/Page Inbox): record as history, never answer
 
 
 def hide_supported(platform: str, channel: str) -> bool:
