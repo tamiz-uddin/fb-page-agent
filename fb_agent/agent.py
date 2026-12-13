@@ -377,6 +377,27 @@ Respond with only a JSON object, no other text:
  "emotion": "<one of: """ + ", ".join(EMOTIONS) + """>", "follow_up": true | false}"""
 
 
+# Appended last (after playbook, memory, history and the always-reply
+# block): for a small model the final instruction wins, and "reply felt
+# unrelated" was mostly the bridge/hook playbook out-shouting the actual
+# last message, whose referent sits in conversation_so_far.
+CONTEXT_FOCUS = """
+
+Answer the LAST message (incoming_text) — that is the message you are replying to.
+- Resolve references from conversation_so_far first: eta/oita/oi/se/ta, kalke/ajke, "hmm",
+  "accha", "na eta na oita", follow-up questions. If the turns above resolve what they mean,
+  answer that directly. Bridging or changing the topic is ONLY for a referent that is absent
+  from the conversation and memory — never when the context already explains it.
+- Stay on their current topic. A hook is optional; never append a new topic or question after
+  a closing or dry signal ("accha", "hmm", "ok", "ghumai"), and never revive an older thread
+  they have moved on from. Gap markers ("— 2 days later —") mean a new sitting: greet fresh,
+  do not continue the old topic as if it were live.
+- Facts, examples and recalled exchanges are background: mention them only if the last
+  message refers to them. Copy example style, never their content.
+- Short or ambiguous last messages inherit the language, script and register of the recent
+  conversation, not of the examples."""
+
+
 def system_prompt(context: str = "", scope: str = "conversation", channel: str = "dm",
                   media_understood: bool = False, always_reply: bool = False) -> str:
     """scope: "personal" (writes as the owner to people in their life), "conversation" (business Page,
@@ -392,14 +413,15 @@ def system_prompt(context: str = "", scope: str = "conversation", channel: str =
                                       knowledge=_knowledge(),
                                       pretraining=pretraining, context=extra)
         # Always-reply is personal-DM only; comments keep today's rules.
-        return prompt + ALWAYS_REPLY_PROMPT if always_reply and channel == "dm" else prompt
+        prompt += ALWAYS_REPLY_PROMPT if always_reply and channel == "dm" else ""
+        return prompt + (CONTEXT_FOCUS if channel == "dm" else "")
     return SYSTEM_PROMPT.format(
         scope=SCOPE_BUSINESS if scope == "business" else SCOPE_CONVERSATION,
         language=LANGUAGE,
         non_text=MEDIA_UNDERSTOOD if media_understood else NON_TEXT,
         knowledge=_knowledge(),
         context=extra,
-    )
+    ) + (CONTEXT_FOCUS if channel == "dm" else "")
 
 
 _CHANNEL_LABEL = {"dm": "direct message", "comment": "public comment"}
@@ -407,7 +429,12 @@ _CHANNEL_LABEL = {"dm": "direct message", "comment": "public comment"}
 
 def _user_content(channel: str, text: str, platform: str = "facebook") -> str:
     where = f"{platform.capitalize()} {_CHANNEL_LABEL.get(channel, channel)}"
-    return f"Channel: {where}\n<incoming_text>\n{text}\n</incoming_text>"
+    # Today (owner timezone) so kalke/ajke in the chat resolve to real dates
+    # even when Memory 2.0 is off or the contact is new.
+    import datetime as _dt
+    today = _dt.datetime.now(settings.tzinfo).date().isoformat()
+    return (f"Channel: {where}\nToday: {today}\n<incoming_text>\n{text}\n</incoming_text>\n"
+            "Reply to this last message, resolving its references from conversation_so_far.")
 
 
 def hide_supported(platform: str, channel: str) -> bool:
@@ -615,6 +642,31 @@ def _parse_json_decision(content: str) -> Decision | None:
     try:
         return Decision.model_validate_json(match.group(0))
     except ValidationError:
+        pass
+    # Salvage: one invented topic/emotion or wrong casing must not void a
+    # good contextual reply into the generic guarantee bridge. Coerce the
+    # metadata, keep the reply text.
+    try:
+        data = json.loads(match.group(0))
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    action = str(data.get("action") or "").strip().lower()
+    if action not in ("reply", "hide", "escalate", "ignore"):
+        action = "reply" if str(data.get("reply") or "").strip() else "escalate"
+    topic = str(data.get("topic") or "other").strip().lower()
+    emotion = str(data.get("emotion") or "neutral").strip().lower()
+    confidence = str(data.get("confidence") or "medium").strip().lower()
+    try:
+        return Decision(
+            action=action, reply=str(data.get("reply") or ""),
+            reason=str(data.get("reason") or "salvaged decision")[:200],
+            topic=topic if topic in TOPICS else "other",
+            emotion=emotion if emotion in EMOTIONS else "neutral",
+            confidence=confidence if confidence in ("high", "medium", "low") else "medium",
+            follow_up=bool(data.get("follow_up")))
+    except ValidationError:
         return None
 
 
@@ -632,6 +684,9 @@ def _decide_openai(cfg, system: str, content: str, image: tuple[bytes, str] | No
                 {"role": "system", "content": system + JSON_INSTRUCTIONS},
                 {"role": "user", "content": _openai_content(content, image)},
             ],
+            # Provider-default sampling on a small model drifts off-topic;
+            # a reply is short, so cap tokens too (also bounds latency).
+            temperature=0.4, max_tokens=500,
             **kwargs,
         )
     except openai.RateLimitError:
@@ -686,6 +741,7 @@ def ask_json(system: str, content: str, schema: type[BaseModel], max_tokens: int
                                                   f"JSON Schema, no other text:\n{shape}"},
                     {"role": "user", "content": content},
                 ],
+                temperature=0.2, max_tokens=max_tokens,
                 **kwargs,
             )
         except openai.OpenAIError as exc:

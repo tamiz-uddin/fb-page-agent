@@ -23,8 +23,8 @@ import db
 import jobs
 
 RELEARN_EVERY = 10       # new owner replies before the profile is rebuilt automatically
-MAX_EXAMPLES = 6
-MIN_SCORE = 0.08
+MAX_EXAMPLES = 3
+MIN_SCORE = 0.25
 
 
 def enabled() -> bool:
@@ -121,7 +121,10 @@ def context_for(text: str, channel: str, relationship: str | None = None) -> str
         parts.append(f"\n\n<owner_voice>\n{profile}\n</owner_voice>")
     pool_all = examples(500, relationship)
     pool = [e for e in pool_all if e["channel"] == channel] or pool_all
-    matched = similar(text, pool)
+    # Short/dry messages ("hmm", "eta?") trigram-match arbitrary other
+    # conversations; a small model then copies their content, not just the
+    # style. No examples beats wrong examples.
+    matched = similar(text, pool) if len((text or "").strip()) >= 12 else []
     if matched:
         lines = [f"<example>\nThey wrote: {_clip(e['text'])}\nOwner replied: {_clip(e['reply'])}\n</example>"
                  for e in matched]

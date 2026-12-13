@@ -200,14 +200,18 @@ def is_deflection(reply: str, text: str = "", relationship: str = "") -> bool:
     if category_of(text, relationship) not in _ANSWER_CATEGORIES:
         return False
     low = (reply or "").lower()
-    return any(p in low for p in DEFLECTION_PHRASES)
+    if not any(p in low for p in DEFLECTION_PHRASES):
+        return False
+    # A substantive reply that merely contains "pore bolbo" / "bujhte
+    # parchi na" is related, not a deflection; only a short dodge counts.
+    return len(low.strip()) < 90
 
 
 # Sexual/explicit markers in a draft reply. Explicit-only: romantic warmth
 # ("miss you", "love you", "jan") never flags.
 SEXUAL_RE = re.compile(
     r"\b(sex|sexy|horny|nude|nudes|naked|boobs|breasts|penis|vagina|orgasm|"
-    r"make love|sleep with you|bed e (asho|aso|chol)|shorir|sorir|"
+    r"make love|sleep with you|bed e (asho|aso|chol)|"
     r"kapor khulo|kiss korte chai|chumu dao|chumu de)\b", re.I)
 
 # Commitments a draft must never make for the owner (marriage included):
@@ -226,7 +230,13 @@ def crosses_boundary(reply: str, relationship: str = "") -> bool:
     reply = reply or ""
     if SEXUAL_RE.search(reply) and not sexual_allowed(relationship):
         return True
-    return bool(COMMITMENT_REPLY_RE.search(reply))
+    match = COMMITMENT_REPLY_RE.search(reply)
+    if not match:
+        return False
+    # Negated commitments ("dekha korbo na", "biye korbo na ekhon") are
+    # the safe answer, not a promise.
+    tail = reply[match.end():match.end() + 24].lower()
+    return not re.match(r"\s*(na|nah|no|not|never)\b", tail)
 
 
 # --- deterministic fallback reply -------------------------------------------------

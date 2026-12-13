@@ -92,10 +92,11 @@ class FacebookConnector:
                                 external_id=f"{kind}:{sender_id}:{stamp}:{payload}",
                                 sender_id=sender_id, text=text, thread_id=thread_id)
         message = as_dict(event.get("message"))
-        if not message or message.get("is_echo"):
-            return None  # delivery/read receipts, or our own outgoing messages
+        if not message:
+            return None  # delivery/read receipts etc.
+        sender_id = as_id(as_dict(event.get("sender")).get("id"))
         mid = as_id(message.get("mid"))
-        if not mid:
+        if not sender_id or not mid:
             return None
         text = as_text(message.get("text"))
         if not text:
@@ -103,6 +104,15 @@ class FacebookConnector:
             if not text:
                 return None
         recipient = as_id(as_dict(event.get("recipient")).get("id"))
+        if message.get("is_echo"):
+            # The owner typed this themselves (Messenger/Page Inbox). It is
+            # part of the conversation: record it as a "Me:" turn (the app
+            # dedupes the agent's own echoes) instead of dropping it, or
+            # the agent re-answers threads the owner already handled.
+            if not recipient or recipient == settings.page_id:
+                return None
+            return Incoming(platform="facebook", channel="dm", external_id=mid,
+                            sender_id=recipient, text=text, outgoing=True)
         thread_id = recipient if recipient and recipient != settings.page_id else None  # group thread
         return Incoming(platform="facebook", channel="dm", external_id=mid, sender_id=sender_id,
                         text=text, thread_id=thread_id, attachments=_attachments(message))

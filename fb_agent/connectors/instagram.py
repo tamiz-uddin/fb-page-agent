@@ -54,7 +54,7 @@ class InstagramConnector:
                             external_id=f"postback:{sender_id}:{stamp}:{payload}",
                             sender_id=sender_id, text=text)
         message = as_dict(event.get("message"))
-        if not message or message.get("is_echo"):
+        if not message:
             return None
         sender_id = as_id(as_dict(event.get("sender")).get("id"))
         mid = as_id(message.get("mid"))
@@ -63,6 +63,12 @@ class InstagramConnector:
         text = as_text(message.get("text")) or _placeholder(message)
         if not text:
             return None
+        if message.get("is_echo"):
+            recipient = as_id(as_dict(event.get("recipient")).get("id"))
+            if not recipient or recipient == settings.instagram_user_id:
+                return None
+            return Incoming(platform="instagram", channel="dm", external_id=mid,
+                            sender_id=recipient, text=text, outgoing=True)
         return Incoming(platform="instagram", channel="dm", external_id=mid, sender_id=sender_id, text=text,
                         attachments=_attachments(message))
 

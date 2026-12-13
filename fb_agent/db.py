@@ -416,6 +416,49 @@ def thread_events(platform: str, sender_id: str, limit: int = 200) -> list[dict]
         return list(reversed([dict(r._mapping) for r in conn.execute(stmt)]))
 
 
+def thread_events_before(platform: str, sender_id: str, before_id: int,
+                         channel: str = "dm", limit: int = 16) -> list[dict]:
+    """A person's events before `before_id`, oldest first, filtered in SQL
+    BEFORE the limit: comments/proactive/outgoing rows and concurrently
+    arrived newer messages must not consume history slots (that left the
+    decider with an empty or truncated conversation, so replies read as
+    unrelated to the chat)."""
+    stmt = (sa.select(events).where(events.c.platform == platform,
+                                    events.c.sender_id == sender_id,
+                                    events.c.channel == channel,
+                                    events.c.id < before_id)
+            .order_by(events.c.id.desc()).limit(max(1, min(limit, 500))))
+    with _tx() as conn:
+        return list(reversed([dict(r._mapping) for r in conn.execute(stmt)]))
+
+
+def has_newer_dm(platform: str, sender_id: str | None, after_id: int) -> bool:
+    """A newer genuine DM from this person is already in flight/answered:
+    a queued reply to the older message would ignore it."""
+    if not sender_id:
+        return False
+    stmt = (sa.select(events.c.id).where(
+        events.c.platform == platform, events.c.sender_id == sender_id,
+        events.c.channel == "dm", events.c.id > after_id,
+        events.c.text.is_not(None),
+        events.c.status.in_((THINKING, WAITING, SENDING, SENT, FOLLOW_UP, DRAFT, ESCALATED)))
+        .limit(1))
+    with _tx() as conn:
+        return conn.execute(stmt).first() is not None
+
+
+def recent_sent_reply(platform: str, sender_id: str, text: str, since: float) -> bool:
+    """Did we (agent or owner via dashboard) just send exactly this text to
+    this person? Used to tell the agent's own echo from a manual reply."""
+    stmt = (sa.select(events.c.id).where(
+        events.c.platform == platform, events.c.sender_id == sender_id,
+        events.c.channel == "dm", events.c.reply == text,
+        events.c.status.in_((SENT, FOLLOW_UP)), events.c.updated_at >= since)
+        .limit(1))
+    with _tx() as conn:
+        return conn.execute(stmt).first() is not None
+
+
 def _hour_bucket(since: float):
     """Whole hours since `since`. CAST truncates in SQLite but rounds in PostgreSQL."""
     hours = (events.c.created_at - since) / 3600
@@ -1110,10 +1153,11 @@ def merge_waiting(platform: str, sender_id: str, before_id: int) -> list[dict]:
     with _tx() as conn:
         rows = [dict(r._mapping) for r in conn.execute(sa.select(events).where(
             events.c.platform == platform, events.c.sender_id == sender_id, events.c.channel == "dm",
-            events.c.status == WAITING, events.c.id < before_id))]
+            events.c.status.in_((WAITING, THINKING)), events.c.id < before_id))]
         merged = []
         for ev in rows:
-            if conn.execute(sa.update(events).where(events.c.id == ev["id"], events.c.status == WAITING)
+            if conn.execute(sa.update(events).where(events.c.id == ev["id"],
+                                                    events.c.status.in_((WAITING, THINKING)))
                             .values(status=MERGED, send_at=None)).rowcount:
                 merged.append({**ev, "status": MERGED, "send_at": None})
         return merged

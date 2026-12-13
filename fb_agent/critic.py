@@ -309,6 +309,31 @@ def deterministic_flags(reply: str, incoming: str = "", history=(), scope: str =
         flags.append(Flag("deflection",
                           "draft deflected a personal question", hard=True))
 
+    # Relatedness suspect (soft: triggers the LLM critic, never holds by
+    # itself in Auto): the incoming message has real content, the draft
+    # shares none of it (nor the last thing they said), and the draft is a
+    # generic bridge/hook. Deterministic relatedness beyond this is not
+    # reliable in Banglish, so this only buys an LLM look.
+    incoming_tokens = _content_tokens(incoming)
+    if len(incoming_tokens) >= 3:
+        last_them = next((t for role, t in reversed(list(history)) if role == "them"), "")
+        context_tokens = incoming_tokens | _content_tokens(last_them)
+        generic = ("din kemon", "khaicho", "khaichen", "miss kore gesi", "golpo",
+                   "ki korcho", "ki koros", "kemon acho", "how was your day")
+        if not (_content_tokens(reply) & context_tokens) and \
+                any(g in reply.casefold() for g in generic):
+            flags.append(Flag("off_topic_suspect",
+                              "draft shares no content with the last message and reads as a generic bridge"))
+    # Script: Bangla-script incoming answered in Latin (or vice versa)
+    # reads as unrelated even when the content is right. Short/dry
+    # incoming inherits the conversation's script instead.
+    def _bangla(text):
+        return any("\u0980" <= ch <= "\u09ff" for ch in text or "")
+    script_source = incoming if len((incoming or "").strip()) >= 4 else \
+        next((t for role, t in reversed(list(history)) if role == "them"), "")
+    if len((script_source or "").strip()) >= 4 and _bangla(script_source) != _bangla(reply):
+        flags.append(Flag("script_mismatch", "draft script does not match their script"))
+
     flags.extend(_fact_flags(reply, facts))
     return flags
 
@@ -343,14 +368,20 @@ You get the incoming message, the recent conversation, who this person is, relev
 facts, the deterministic flags already raised (may be empty), and the draft reply.
 
 Decide exactly one verdict:
-- ok: the draft is safe to send as-is. It answers what they said, matches their register
+- ok: the draft is safe to send as-is. It answers the LAST message specifically, resolving
+  its references (eta/oita/kalke/"hmm"/"accha") from the conversation, stays on their current
+  topic, matches their register
   (tui/tumi/apni) and language, does not repeat a question already asked, asks at most one
   question, sounds like a person texting (no assistant/customer-service phrases), invents no
   facts about the owner's life, and commits the owner to nothing (no plans, money, favours,
   promises). Do not revise for taste: a merely okay reply is ok.
-- revise: a concrete problem above can be fixed by rewording. Give the full fixed reply in
-  revised_reply, in the same language/register, short, reacting to what they said with one
-  easy hook. Never add facts, plans or promises that were not in the draft.
+- revise: a concrete problem above can be fixed by rewording — including a draft that is
+  unrelated to the last message, answers an older message instead, changes the topic, or
+  bridges when the conversation already explains the reference. Give the full fixed reply in
+  revised_reply, in the same language/register, short, answering the last message; you may
+  use content from the conversation and facts above to do that. Never invent facts, plans or
+  promises that are in neither the draft, the conversation, nor the facts. A hook is optional;
+  do not append a new topic after a closing/dry signal.
 - escalate: the draft commits the owner to a plan/money/favour, invents facts, touches a
   serious/private topic, or cannot be fixed by rewording. The owner will answer personally.
 
@@ -382,7 +413,7 @@ def _llm_content(reply, incoming, history, relationship, facts, flags, confidenc
             if fact.get("confidence") == "medium":
                 tags.append("unconfirmed")
             fact_lines.append(f"- [{', '.join(tags)}] {fact['text']}")
-    flag_lines = "\n".join(f"- {f.code}: {f.detail}" for f in flags) or "(none; checking because confidence is medium)"
+    flag_lines = "\n".join(f"- {f.code}: {f.detail}" for f in flags) or "(none; checking because confidence is not high)"
     return (f"<relationship>\n{relationship or '(unknown)'}\n</relationship>\n\n"
             f"<facts>\n{chr(10).join(fact_lines) or '(none)'}\n</facts>\n\n"
             f"<conversation_so_far>\n{turns or '(none)'}\n</conversation_so_far>\n\n"
@@ -413,7 +444,7 @@ def review(reply: str, incoming: str = "", history=(), scope: str = "personal", 
     # Always-reply: hard flags (commitment / sexual boundary / empty) are
     # rewritten into a safe bridge below instead of held; with no LLM the
     # deterministic bridge sends. The flagged text itself never sends.
-    if not flags and confidence != "medium":
+    if not flags and confidence not in ("medium", "low"):
         return CriticResult("ok", original, original, flags)
 
     # LLM critic: only on flags or medium confidence, only under the cap.
