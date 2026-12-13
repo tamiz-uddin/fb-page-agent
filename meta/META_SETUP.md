@@ -43,7 +43,7 @@ The pages only work once the VPS is running. Open each URL in a browser before s
 ## 2. Webhooks (Messenger and Page)
 
 - Callback URL: `https://agent.tamiz.pro/webhook`. Verify token: the value of `FB_VERIFY_TOKEN` on the server.
-- Page fields: `messages`, `feed`. Run `docker compose exec app python setup_page.py` afterwards.
+- Page fields: `messages`, `messaging_postbacks`, `messaging_referrals`, `messaging_optins`, `standby`, `feed` (postbacks/referrals/standby are how a new user's first contact arrives; `messages` alone misses Get Started taps and m.me links). Run `docker compose exec app python setup_page.py` afterwards.
 - Meta expects webhook answers within a few seconds. This app answers at once and works in the background.
 
 ## 3. Permissions to request (Advanced Access)

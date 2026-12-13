@@ -358,7 +358,11 @@ export interface Health {
     ok: boolean; type?: string; expires_at?: number | null; data_access_expires_at?: number | null;
     missing_scopes?: string[]; can_publish?: boolean; error?: string;
   };
-  webhook: { ok: boolean; callback_url?: string; app_fields?: string[]; page_fields?: string[]; error?: string };
+  webhook: {
+    ok: boolean; callback_url?: string; app_fields?: string[]; page_fields?: string[];
+    missing_fields?: string[]; last_at?: number | null; last_items?: number | null;
+    last_kinds?: string[]; error?: string;
+  };
   llm: { provider: string; model: string; ok?: boolean };
 }
 

@@ -143,7 +143,10 @@ def may_send(decision: Decision, mode: str, ev: dict,
         send, note = False, f"Topic '{decision.topic}' is set to always ask you."
     elif rule == "auto" and decision.confidence == "high":
         send = True
-    if send and decision.confidence == "low":
+    # A plain greeting is safe even at low confidence; holding it is how a
+    # brand-new user's first "hi" (least context, likeliest low) got no
+    # reply at all while known users were answered.
+    if send and decision.confidence == "low" and decision.topic != "greeting":
         send, note = False, "The agent was not confident."
     limit = cfg["rate_limit_per_hour"]
     if send and limit and ev.get("sender_id"):
