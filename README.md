@@ -6,7 +6,7 @@
 It answers Messenger messages and Page comments in your voice, hides spam, drafts posts,
 and hands the hard conversations to you.
 
-[Features](#features) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Deploy](#deploy) · [Security](#security-and-privacy)
+[Features](#features) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Deploy](#deploy) · [Security](#security-and-privacy) · [Licence](#licence)
 
 ![Overview dashboard](docs/screenshots/overview.jpg)
 
@@ -188,3 +188,7 @@ cd fb_agent
 ```
 
 CI runs the backend tests and the dashboard build on every deploy.
+
+## Licence
+
+[MIT](LICENSE) © 2026 Tamiz Uddin
