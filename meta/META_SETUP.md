@@ -16,15 +16,19 @@ In **Development** mode the app only receives messages and comments from people 
 
 | Step | Who | Status |
 |---|---|---|
-| Deploy to the VPS at `agent.tamiz.pro` ([DEPLOY.md](../DEPLOY.md)) | You (Claude can prepare commands) | To do |
+| Deploy to the VPS at `agent.tamiz.pro` ([DEPLOY.md](../DEPLOY.md)) | You (Claude can prepare commands) | Done |
 | Fill in Settings > General > Public pages in the dashboard (name, contact email, country) | You | To do |
-| App settings > Basic: URLs, icon, category (below) | You, or Claude with your go-ahead | To do |
-| Business Verification (company documents) | You only | To do |
-| Make one successful API call per permission (use each feature once) | You, in the dashboard | To do |
-| Record the screencasts (scripts below) | You | To do |
-| Submit App Review | You (Claude can fill in the text with your go-ahead) | To do |
-| Switch to Live after approval | You | To do |
-| Replace the token with a System User token | You | To do |
+| App settings > Basic: URLs, icon, category (below) | You, or Claude with your go-ahead | Done |
+| Webhook fields subscribed on app and Page (`setup_page.py`) | You, on the server | Done 14/12/2026 |
+| Business Verification (company documents) | You only | To do (Unverified) |
+| Make one successful API call per permission (use each feature once) | You, in the dashboard | Done (all show "Completed") |
+| App Review draft: request list trimmed to section 3, usage text and agreements for every item, `pages_messaging` test steps | Claude | Done 14/12/2026 |
+| Data handling: processors Mistral AI, Hostinger (India, Mumbai) and Telegram (Netherlands, British Virgin Islands, United Arab Emirates: the places its privacy policy names; it gives no storage location for non-EEA/UK accounts) | Claude | Done 14/12/2026 |
+| `pages_messaging` test account: a real Facebook account with the Tester role; add its details to the test steps | You only | To do |
+| Record and upload the screencasts (scripts below), one per item | You | To do |
+| Submit App Review | You | To do |
+| App mode | You | Already Live; approval still needed for the public |
+| Replace the token with a System User token | You | Done |
 
 ## 1. App settings > Basic
 
