@@ -27,7 +27,7 @@ git clone https://github.com/tamiz-uddin/fb-page-agent.git
 cd fb-page-agent
 ```
 
-The repository is private, so the VPS needs access: use a deploy key, or `gh auth login`.
+The repository is public, so no deploy key is needed to clone it.
 
 ## 3. Create `fb_agent/.env` on the VPS
 
