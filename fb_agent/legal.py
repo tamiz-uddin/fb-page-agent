@@ -107,7 +107,9 @@ on our Page. We do not sell your information or use it for advertising.</p>
 <h2>Who processes it</h2>
 <ul><li><b>Meta</b> (Facebook and Messenger), which delivers the messages.</li>
 <li><b>{ai}</b>, the AI service that drafts replies. Message text and the context needed to answer are sent to it. If voice transcription is enabled, voice notes are also sent to the transcription service the operator configured, and images to the AI service for description.</li>
-<li>If enabled, <b>Telegram</b>, which shows us notifications so a person can approve or write replies.</li></ul>
+<li>If enabled, <b>Telegram</b>, which shows us notifications so a person can approve or write replies.</li>
+<li>The <b>hosting provider</b> of our server, where the information above is stored. It provides the server only
+and does not use the information.</li></ul>
 <h2>How long we keep it</h2>
 <p>Messages and comments are deleted automatically after {settings.retention_days} days. Notes about a person are
 deleted when they have not been in contact for that period, or sooner on request.</p>
